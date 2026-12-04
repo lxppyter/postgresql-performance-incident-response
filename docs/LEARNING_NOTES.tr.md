@@ -10,6 +10,8 @@ Bu notlar projeyi bir derse dönüştürür. Her ders öğrenilecek konuları, g
 
 1. [Performansın temelleri: "yavaş" ne demek](#1-performansın-temelleri-yavaş-ne-demek)
 2. [Gerçekçi büyüklükte test verisi](#2-gerçekçi-büyüklükte-test-verisi)
+3. [EXPLAIN ANALYZE ile sorgu planı okumak](#3-explain-analyze-ile-sorgu-planı-okumak)
+4. [Gecikmeyi ölçmek: yüzdelikler](#4-gecikmeyi-ölçmek-yüzdelikler)
 
 ---
 
@@ -73,5 +75,75 @@ Bu notlar projeyi bir derse dönüştürür. Her ders öğrenilecek konuları, g
    → 1.000.000 ölü satır: PostgreSQL yeni bir satır sürümü yazar ve eskisini VACUUM'a kadar tutar.
 3. Planlayıcı bir filtrenin kaç satır döndüreceğini neye bakarak tahmin eder?
    → `ANALYZE`'ın topladığı istatistiklere.
+
+</details>
+
+---
+
+## 3. EXPLAIN ANALYZE ile sorgu planı okumak
+
+**Dosya:** [`sql/tr/06_explain_baseline.sql`](../sql/tr/06_explain_baseline.sql)
+
+**Ana noktalar**
+
+- `EXPLAIN`, planlayıcının seçtiği **planı** ve **tahminlerini** gösterir. `EXPLAIN ANALYZE` sorguyu **çalıştırır** ve gerçekte ne olduğunu ekler. `BUFFERS`, kaç tane 8 kB'lık sayfaya dokunulduğunu ekler.
+- Plan bir ağaçtır. **En içteki düğümden dışarı doğru** oku: en çok girintili düğüm önce çalışır ve satırlarını yukarı verir.
+- Her düğümde tahmindeki `(cost=...)` `rows=` değerini `(actual ...)` içindeki `rows=` ile karşılaştır. Büyük fark, istatistiklerin yanlış veya eksik olduğunu gösterir.
+- **`Rows Removed by Filter`**: okunup atılan satırlar. Küçük bir sonucun yanında büyük bir sayı, eksik bir indeksin işaretidir.
+- **Buffers:** `shared hit` = PostgreSQL'in belleğinde bulunan sayfalar, `shared read` = işletim sisteminden gelmek zorunda kalan sayfalar. İkisinin toplamı yapılan iştir. Bu projede toplamlar sabittir (`orders` için 8.475 sayfa); süreler ise çalıştırmadan çalıştırmaya değişir.
+- **Paralel planlar:** `Gather`, birkaç işçinin (worker) satırlarını toplar. `loops=3` olduğunda `rows` ve `Rows Removed by Filter` **döngü başına ortalamadır**: toplam için 3 ile çarp.
+- `cost` planlayıcının kendi birimindedir, milisaniye değildir. Planları karşılaştırmak için kullan, süre olarak okuma.
+
+**Püf noktaları**
+
+- ⚠️ `EXPLAIN ANALYZE` komutu gerçekten çalıştırır. `EXPLAIN ANALYZE DELETE ...` siler. Veri değiştiren komutları `BEGIN; ... ROLLBACK;` içine al.
+- ⚠️ İlk çalıştırma daha yavaş olabilir, çünkü sayfalar henüz bellekte değildir. İki kez çalıştır ve ikincisini kaydet, ya da ikisini de hangisinin hangisi olduğunu belirterek kaydet.
+- ⚠️ Çalışma süresi tek başına hiçbir şeyi açıklamaz. Sorgunun **neden** yavaş olduğunu Buffers ve `Rows Removed by Filter` gösterir.
+
+<details>
+<summary>Kendini kontrol et</summary>
+
+1. Paralel bir seq scan `Rows Removed by Filter: 333317` ve `loops=3` gösteriyor. Toplamda yaklaşık kaç satır atıldı?
+   → Yaklaşık 1.000.000 (333.317 × 3): eşleşen 50 satır dışında tablonun bütün satırları.
+2. Bir plan 3 satır döndürmek için 20.834 sayfa okuyor. Bu kabaca ne kadar veri eder?
+   → 20.834 × 8 kB ≈ 163 MB, yani `order_items` tablosunun tamamı.
+3. `EXPLAIN ANALYZE DELETE FROM app.orders WHERE ...` neden tehlikelidir?
+   → ANALYZE komutu çalıştırır; geri alınan bir transaction içinde değilse satırlar gerçekten silinir.
+
+</details>
+
+---
+
+## 4. Gecikmeyi ölçmek: yüzdelikler
+
+**Dosyalar:** [`sql/tr/07_latency_setup.sql`](../sql/tr/07_latency_setup.sql), [`sql/tr/08_measure_latency.sql`](../sql/tr/08_measure_latency.sql)
+
+**Ana noktalar**
+
+- Bir `EXPLAIN ANALYZE` **tek** bir çağrıdır. Gecikme hedefi ise **birçok** çağrıyla ilgilidir; bu yüzden birkaç yüz çağrı ölç ve dağılıma bak.
+- **Yüzdelik = sıralı listedeki bir konum.** Bütün süreleri en hızlıdan en yavaşa sırala; p95, 100'lük listede 95. sıradaki değerdir.
+  - **p50** (medyan): tipik bir çağrı.
+  - **p95, p99**: yavaş kuyruk; şanssız kullanıcıların hissettiği.
+  - **max** (p100): en yavaş tek çağrı. Görmek faydalıdır, ama tek bir aykırı değer onu oynatabilir.
+- Her yüzdelik hesaplanabilir (p90, p97, p99,9). Pratikte ekipler **p50, p95 ve p99**'u izler ve "p95 100 ms'nin altında" gibi bir hedefte anlaşır.
+- Yüksek bir yüzdelik yeterince çağrı ister. 100 çağrıda p99 bir iki değere dayanır; 200 çağrıda iki üç değere.
+- `clock_timestamp()` her çağrıda gerçek saati verir. `now()` bütün transaction boyunca aynı kalır; bu yüzden tek bir transaction içindeki hiçbir şeyi ölçemez.
+- Bunlar **sunucu tarafı** sürelerdir. Kullanıcı ayrıca ağı ve uygulamayı da bekler.
+
+**Püf noktaları**
+
+- ⚠️ Ortalamaya göre karar verme. Birkaç çok yavaş çağrı iyi görünen bir ortalamanın içinde saklanır.
+- ⚠️ Ölçümleri yalnızca aynı şekilde yapıldılarsa karşılaştır: aynı sorgular, aynı çağrı sayısı, aynı parametreler, aynı makine.
+- ⚠️ Her ölçümü etiketle (`before_index`, `after_index`). Etiketsiz bir sayı sonradan karşılaştırılamaz.
+
+<details>
+<summary>Kendini kontrol et</summary>
+
+1. 200 çağrı en hızlıdan en yavaşa sıralandı. p95 kaçıncı sırada?
+   → 190. sırada: 200'ün %95'i.
+2. p50 30 ms, p99 35 ms. Bu çağrılar hakkında ne söyler?
+   → Süreler çok dengeli: neredeyse her çağrı aynı süreyi alıyor. Bir sorun varsa, birkaç şanssız çağrıda değil, her çağrının yaptığı iştedir.
+3. Bir procedure içindeki bir çağrıyı ölçmek için `now()` neden işe yaramaz?
+   → Transaction'ın başlangıç saatini döndürür ve içindeki her çağrı için aynıdır. `clock_timestamp()` gerçek saati döndürür.
 
 </details>

@@ -43,6 +43,9 @@ flowchart LR
 | 3    | [`sql/tr/03_schema.sql`](sql/tr/03_schema.sql)         | `app` şeması ve üç tablo; yabancı anahtarlar bilerek **indekssiz** |
 | 4    | [`sql/tr/04_privileges.sql`](sql/tr/04_privileges.sql) | İlk projedeki gibi en az yetki                                    |
 | 5    | [`sql/tr/05_load_data.sql`](sql/tr/05_load_data.sql)   | Deterministik test verisi: 20.000 müşteri, 1.000.000 sipariş, 2.500.000 satır |
+| 6    | [`sql/tr/06_explain_baseline.sql`](sql/tr/06_explain_baseline.sql) | Düzeltmeden önce: mevcut indeksler ve üç tipik sorgunun planı (`EXPLAIN ANALYZE, BUFFERS`) |
+| 7    | [`sql/tr/07_latency_setup.sql`](sql/tr/07_latency_setup.sql) | Ölçüm aracı: `perf` şeması, ölçüm tablosu ve üç sorguyu defalarca çağıran bir procedure |
+| 8    | [`sql/tr/08_measure_latency.sql`](sql/tr/08_measure_latency.sql) | Sorgu başına 200 çağrı ve ortalama, p50, p95, p99 ve en büyük değerle bir rapor |
 
 ## 4. Nasıl Yeniden Kurulur
 
@@ -52,6 +55,11 @@ flowchart LR
 2. [`sql/tr/02_database.sql`](sql/tr/02_database.sql) dosyasını `postgres` veritabanında tek başına çalıştır.
 3. `shop_perf`'e bağlan, sonra [`sql/tr/03_schema.sql`](sql/tr/03_schema.sql) ve [`sql/tr/04_privileges.sql`](sql/tr/04_privileges.sql) dosyalarını çalıştır.
 4. [`sql/tr/05_load_data.sql`](sql/tr/05_load_data.sql) dosyasını son komutu olmadan çalıştır (yaklaşık bir dakika), sonra `VACUUM` komutunu tek başına çalıştır.
+5. [`sql/tr/06_explain_baseline.sql`](sql/tr/06_explain_baseline.sql) dosyasının her bölümünü ayrı ayrı çalıştır (seç, sonra F5). Her `EXPLAIN`'i iki kez çalıştır ve ikincisini kaydet.
+6. [`sql/tr/07_latency_setup.sql`](sql/tr/07_latency_setup.sql) dosyasını bir kez çalıştır (F5).
+7. [`sql/tr/08_measure_latency.sql`](sql/tr/08_measure_latency.sql) dosyasında önce `CALL`'u tek başına çalıştır (yaklaşık bir dakika), sonra raporu tek başına çalıştır.
+
+Sonuçlar: [performans sonuçları](evidence/performance-results.tr.md).
 
 **`secrets/` klasörünü asla commit etme.**
 

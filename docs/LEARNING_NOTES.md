@@ -10,6 +10,8 @@ These notes turn this project into a course. Each lesson lists the topics to lea
 
 1. [Performance basics: what "slow" means](#1-performance-basics-what-slow-means)
 2. [Test data at a realistic size](#2-test-data-at-a-realistic-size)
+3. [Reading a query plan with EXPLAIN ANALYZE](#3-reading-a-query-plan-with-explain-analyze)
+4. [Measuring latency: percentiles](#4-measuring-latency-percentiles)
 
 ---
 
@@ -73,5 +75,75 @@ These notes turn this project into a course. Each lesson lists the topics to lea
    → 1,000,000 dead tuples: PostgreSQL writes a new row version and keeps the old one until VACUUM.
 3. What does the planner use to estimate how many rows a filter returns?
    → The statistics that `ANALYZE` collects.
+
+</details>
+
+---
+
+## 3. Reading a query plan with EXPLAIN ANALYZE
+
+**File:** [`sql/06_explain_baseline.sql`](../sql/06_explain_baseline.sql)
+
+**Key points**
+
+- `EXPLAIN` shows the **plan** that the planner chose and its **estimates**. `EXPLAIN ANALYZE` **runs** the query and adds what really happened. `BUFFERS` adds how many 8 kB pages were touched.
+- A plan is a tree. Read it **from the innermost node outwards**: the most indented node runs first and passes its rows up.
+- In each node, compare `rows=` in the estimate `(cost=...)` with `rows=` in `(actual ...)`. A large difference means the statistics are wrong or missing.
+- **`Rows Removed by Filter`**: rows that were read and thrown away. A large number next to a small result is the sign of a missing index.
+- **Buffers:** `shared hit` = pages found in PostgreSQL's memory, `shared read` = pages that had to come from the operating system. Their sum is the work done. In this project the sums are fixed (8,475 pages for `orders`), while the times change from run to run.
+- **Parallel plans:** `Gather` collects the rows of several workers. With `loops=3`, `rows` and `Rows Removed by Filter` are **averages per loop**: multiply by 3 for the total.
+- `cost` is in the planner's own units, not milliseconds. Use it to compare plans, not as a time.
+
+**Pitfalls**
+
+- ⚠️ `EXPLAIN ANALYZE` really executes the statement. An `EXPLAIN ANALYZE DELETE ...` deletes. Wrap data-changing statements in `BEGIN; ... ROLLBACK;`.
+- ⚠️ The first run can be slower, because the pages are not in memory yet. Run twice and record the second run, or record both and say which is which.
+- ⚠️ Execution time alone does not explain anything. Buffers and `Rows Removed by Filter` show **why** a query is slow.
+
+<details>
+<summary>Check yourself</summary>
+
+1. A parallel seq scan shows `Rows Removed by Filter: 333317` and `loops=3`. About how many rows were thrown away in total?
+   → About 1,000,000 (333,317 × 3): every row of the table except the 50 that matched.
+2. A plan reads 20,834 pages to return 3 rows. How much data is that, roughly?
+   → 20,834 × 8 kB ≈ 163 MB, the whole `order_items` table.
+3. Why is `EXPLAIN ANALYZE DELETE FROM app.orders WHERE ...` dangerous?
+   → ANALYZE executes the statement, so the rows are really deleted, unless it runs inside a transaction that is rolled back.
+
+</details>
+
+---
+
+## 4. Measuring latency: percentiles
+
+**Files:** [`sql/07_latency_setup.sql`](../sql/07_latency_setup.sql), [`sql/08_measure_latency.sql`](../sql/08_measure_latency.sql)
+
+**Key points**
+
+- One `EXPLAIN ANALYZE` is **one** call. A latency target is about **many** calls, so measure a few hundred and look at the distribution.
+- **Percentile = a position in the sorted list.** Sort all durations from fastest to slowest; p95 is the value at position 95 of 100.
+  - **p50** (median): a typical call.
+  - **p95, p99**: the slow tail, what the unlucky users feel.
+  - **max** (p100): the single slowest call. Useful to see, but one outlier can move it.
+- Any percentile can be calculated (p90, p97, p99.9). In practice teams watch **p50, p95 and p99**, and agree on a target such as "p95 under 100 ms".
+- A high percentile needs enough calls. With 100 calls, p99 rests on one or two values; with 200 calls, on two or three.
+- `clock_timestamp()` gives the real time at each call. `now()` stays the same for the whole transaction, so it cannot time anything inside one transaction.
+- These are **server-side** times. A user also waits for the network and the application.
+
+**Pitfalls**
+
+- ⚠️ Do not judge by the average. A few very slow calls hide inside a fine-looking average.
+- ⚠️ Compare measurements only when they were made the same way: same queries, same number of calls, same parameters, same machine.
+- ⚠️ Label every measurement (`before_index`, `after_index`). A number without a label cannot be compared later.
+
+<details>
+<summary>Check yourself</summary>
+
+1. 200 calls are sorted from fastest to slowest. At which position is p95?
+   → Position 190: 95% of 200.
+2. p50 is 30 ms and p99 is 35 ms. What does that say about the calls?
+   → The durations are very even: almost every call takes about the same time. The problem, if any, is the work every call does, not a few unlucky calls.
+3. Why does `now()` not work for timing a call inside a procedure?
+   → It returns the start time of the transaction, which is the same for every call in it. `clock_timestamp()` returns the real time.
 
 </details>
