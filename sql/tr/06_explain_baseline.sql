@@ -12,6 +12,8 @@
 --           Her seferinde TEK bir bölümü seç ve seçimi çalıştır (F5).
 --           Her EXPLAIN'i iki kez çalıştır ve ikincisini kaydet: ilk
 --           çalıştırma sayfaları hâlâ belleğe yüklüyor olabilir.
+--           10_create_indexes.sql'den sonra, düzeltme sonrası planları
+--           karşılaştırmak için 2–5. bölümleri tekrar çalıştır.
 --
 -- EXPLAIN           planı ve planlayıcının TAHMİNLERİNİ gösterir.
 -- EXPLAIN ANALYZE   sorguyu GERÇEKTEN ÇALIŞTIRIR; gerçek süreleri ve

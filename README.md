@@ -45,8 +45,9 @@ flowchart LR
 | 5    | [`sql/05_load_data.sql`](sql/05_load_data.sql)   | Deterministic test data: 20,000 customers, 1,000,000 orders, 2,500,000 items |
 | 6    | [`sql/06_explain_baseline.sql`](sql/06_explain_baseline.sql) | Before the fix: existing indexes and the plans of four typical queries (`EXPLAIN ANALYZE, BUFFERS`) |
 | 7    | [`sql/07_latency_setup.sql`](sql/07_latency_setup.sql) | Measuring tool: a `perf` schema, a samples table and a procedure that calls the four queries many times |
-| 8    | [`sql/08_measure_latency.sql`](sql/08_measure_latency.sql) | 200 calls per query and a report with average, p50, p95, p99 and maximum |
+| 8    | [`sql/08_measure_latency.sql`](sql/08_measure_latency.sql) | 200 calls per query, before and after the fix, and a report with average, p50, p95, p99, maximum and the speed-up |
 | 9    | [`sql/09_pg_stat_statements.sql`](sql/09_pg_stat_statements.sql) | `pg_stat_statements`: turn it on (one restart) and list the statements that cost the most time |
+| 10   | [`sql/10_create_indexes.sql`](sql/10_create_indexes.sql) | The fix: three indexes created with `CONCURRENTLY` (foreign key, composite, partial), an index-only scan and a report that keeps its Seq Scan |
 
 ## 4. How to Reproduce
 
@@ -59,8 +60,10 @@ flowchart LR
 5. Run each section of [`sql/06_explain_baseline.sql`](sql/06_explain_baseline.sql) on its own (select it, then F5). Run each `EXPLAIN` twice and record the second run.
 6. Run [`sql/07_latency_setup.sql`](sql/07_latency_setup.sql) once (F5).
 7. Run sections 1–7 of [`sql/09_pg_stat_statements.sql`](sql/09_pg_stat_statements.sql), each on its own. Restart the `db` container in Docker Desktop between sections 4 and 5.
-8. In [`sql/08_measure_latency.sql`](sql/08_measure_latency.sql), run the `CALL` on its own (about a minute), then the report on its own.
+8. In [`sql/08_measure_latency.sql`](sql/08_measure_latency.sql), run section 1 (the `before_index` measurement, about a minute) on its own, then the report (section 3) on its own.
 9. Run section 8 of [`sql/09_pg_stat_statements.sql`](sql/09_pg_stat_statements.sql).
+10. Run each section of [`sql/10_create_indexes.sql`](sql/10_create_indexes.sql) on its own, then sections 2–5 of [`sql/06_explain_baseline.sql`](sql/06_explain_baseline.sql) again.
+11. Reset the counters (section 7 of `09`), measure again (section 2 of `08`, `after_index`), then run sections 3 and 4 of `08` and section 8 of `09`.
 
 Results: [performance results](evidence/performance-results.md).
 

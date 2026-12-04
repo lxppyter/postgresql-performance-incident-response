@@ -13,6 +13,7 @@ These notes turn this project into a course. Each lesson lists the topics to lea
 3. [Reading a query plan with EXPLAIN ANALYZE](#3-reading-a-query-plan-with-explain-analyze)
 4. [Measuring latency: percentiles](#4-measuring-latency-percentiles)
 5. [Finding slow queries with pg_stat_statements](#5-finding-slow-queries-with-pg_stat_statements)
+6. [Fixing with indexes, without stopping the application](#6-fixing-with-indexes-without-stopping-the-application)
 
 ---
 
@@ -181,5 +182,40 @@ These notes turn this project into a course. Each lesson lists the topics to lea
    → The library must be loaded when the server starts (`shared_preload_libraries`). `track` is a normal setting of the already loaded library.
 3. `pages_per_call` of a query is 20,834. What does that say, with the table sizes of this project?
    → Every call reads the whole `order_items` table (20,834 pages): its filter column has no index.
+
+</details>
+
+---
+
+## 6. Fixing with indexes, without stopping the application
+
+**File:** [`sql/10_create_indexes.sql`](../sql/10_create_indexes.sql)
+
+**Key points**
+
+- **Start with the cause that costs the most.** `pg_stat_statements` put queries C and B on top, and both read `order_items` completely because `order_items.order_id` has no index. One index fixes the biggest part of both.
+- **`CREATE INDEX CONCURRENTLY`** lets the application keep writing while the index is built. A plain `CREATE INDEX` blocks every `INSERT`, `UPDATE` and `DELETE` on the table until it finishes.
+- **Composite index** `(customer_id, created_at DESC)`: the filter column first, then the sort column. PostgreSQL finds the customer and reads the entries already in the right order, so no sort is needed. A query that filters only by `customer_id` can use it too; a query that filters only by `created_at` cannot.
+- **Partial index** `(created_at) WHERE status = 'pending'`: only the rows that one kind of query needs. It is smaller (here about a quarter of a full index) and cheaper to keep up to date.
+- **Index-only scan:** when the index contains every column the query needs, and the visibility map says the pages are all-visible, PostgreSQL does not read the table at all (`Heap Fetches: 0`).
+- **An index is not free:** it uses disk space, and every `INSERT`, `UPDATE` and `DELETE` must update it too. Add the indexes that real queries need, not one for every column.
+- **Measure again in the same way:** same queries, same values, same number of calls, a new label (`after_index`). Then compare p95 before and after.
+
+**Pitfalls**
+
+- ⚠️ `CREATE INDEX CONCURRENTLY` cannot run inside a transaction block. In pgAdmin, run it on its own.
+- ⚠️ If a `CONCURRENTLY` build fails (for example, it is cancelled), it leaves an **invalid** index behind. It is not used for reads, but it is still updated on every write. Check `pg_index.indisvalid`, then drop it with `DROP INDEX CONCURRENTLY` and create it again.
+- ⚠️ A partial index is used only when the query's `WHERE` clause includes its condition. `WHERE status = 'paid'` cannot use an index built `WHERE status = 'pending'`.
+- ⚠️ A Seq Scan after adding an index is not always a mistake. A report that needs most rows of a table is cheaper as one sequential read than as a million jumps through an index.
+
+<details>
+<summary>Check yourself</summary>
+
+1. Why is `order_items.order_id` the first index to create in this project?
+   → `pg_stat_statements` shows that the two most expensive queries, C and B, both read `order_items` completely to find the items of one order. One index fixes that part of both.
+2. A query filters by `created_at` only. Can it use the index `(customer_id, created_at DESC)`?
+   → Not efficiently. The index is sorted by `customer_id` first; `created_at` is only in order within each customer.
+3. The report "10 customers with the highest revenue" still uses a Seq Scan after the indexes. Is that a problem?
+   → No. It needs `total_amount` of every order, so reading the whole table in order is the cheapest way.
 
 </details>

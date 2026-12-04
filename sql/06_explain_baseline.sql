@@ -8,6 +8,8 @@
 --          Select ONE section at a time and run the selection (F5).
 --          Run each EXPLAIN twice and record the second run: the first
 --          run may still be loading pages into memory.
+--          After 10_create_indexes.sql, run sections 2 to 5 again to
+--          compare the plans after the fix.
 -- Turkish version with learning notes: sql/tr/06_explain_baseline.sql
 --
 -- EXPLAIN           shows the plan and the planner's ESTIMATES.

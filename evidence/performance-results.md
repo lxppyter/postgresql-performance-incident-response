@@ -77,3 +77,68 @@ The `CALL` of the procedure is listed above them with the time of everything ins
 
 - Without opening a single plan, the list shows that **every call** of every application query reads at least one whole table: the pages per call match the table sizes.
 - The two most expensive queries, C and B, share one cause: **`order_items.order_id` has no index.** One index fixes the biggest part of both. That is the first fix.
+
+## 5. After the fix: three indexes
+
+[`sql/10_create_indexes.sql`](../sql/10_create_indexes.sql): three indexes created with `CREATE INDEX CONCURRENTLY`, then `ANALYZE`. Screenshot: [`06_indexes.png`](06_indexes.png)
+
+| Index | For | Size |
+| ----- | --- | ---- |
+| `idx_order_items_order_id` on `order_items (order_id)` | B and C | 38 MB |
+| `idx_orders_customer_created` on `orders (customer_id, created_at DESC)` | A and C | 30 MB |
+| `idx_orders_pending_created` on `orders (created_at) WHERE status = 'pending'` | D | 5,512 kB |
+
+All indexes are valid (`indisvalid = true`). The partial index is about a fifth of the composite one: it holds only the pending orders, a quarter of all rows, and one column instead of two.
+
+### Query B, before and after
+
+[`sql/06_explain_baseline.sql`](../sql/06_explain_baseline.sql), section 3, second run. Screenshots: [`07_explain_after_items_by_order.png`](07_explain_after_items_by_order.png), [`07_explain_after_join.png`](07_explain_after_join.png)
+
+| | Before | After |
+| - | ------ | ----- |
+| Plan | Parallel Seq Scan on `order_items` | Index Scan using `idx_order_items_order_id` |
+| Pages read | 20,834 | 4 |
+| Execution time | 76.1 ms | 0.040 ms |
+
+### Latency before and after
+
+[`sql/08_measure_latency.sql`](../sql/08_measure_latency.sql), run label `after_index`, the same 200 parameters per query as `before_index`. The whole run took about a second instead of about a minute. Screenshot: [`08_latency_after.png`](08_latency_after.png)
+
+| Query | p50 before (ms) | p50 after (ms) | p95 before (ms) | p95 after (ms) | p95 times faster |
+| ----- | --------------- | -------------- | --------------- | -------------- | ---------------- |
+| A: 10 latest orders of a customer | 26.78 | 0.11 | 31.73 | 0.22 | 148 |
+| B: items of an order | 62.72 | 0.05 | 70.51 | 0.16 | 430 |
+| C: a customer's orders with item counts | 102.78 | 1.78 | 115.15 | 3.76 | 31 |
+| D: 20 latest pending orders before a date | 43.46 | 0.14 | 61.80 | 0.33 | 186 |
+
+The speed-up is computed from the unrounded values, so it can differ slightly from dividing the rounded ones.
+
+### pg_stat_statements after the fix
+
+[`sql/09_pg_stat_statements.sql`](../sql/09_pg_stat_statements.sql), after a counter reset and the `after_index` run. Screenshot: [`09_pg_stat_statements_after.png`](09_pg_stat_statements_after.png)
+
+| Query | Pages per call before | Pages per call after |
+| ----- | --------------------- | -------------------- |
+| C: a customer's orders with item counts | 29,325 | 253 |
+| A: 10 latest orders of a customer | 8,475 | 13 |
+| D: 20 latest pending orders before a date | 8,551 | 5 |
+| B: items of an order | 20,834 | 4 |
+
+### Two other effects of an index
+
+[`sql/10_create_indexes.sql`](../sql/10_create_indexes.sql), sections 6 and 7.
+
+| Query | Plan | Pages read | Execution time |
+| ----- | ---- | ---------- | -------------- |
+| How many orders does customer 4242 have? | Index Only Scan using `idx_orders_customer_created`, `Heap Fetches: 0` | 4 | 0.049 ms |
+| 10 customers with the highest revenue | Parallel Seq Scan on `orders`, even though `customer_id` now has an index | 5,770 + 2,705 = 8,475 | 204.1 ms |
+
+- **Index-only scan:** everything the count needs (`customer_id`) is in the index, and `VACUUM` marked the table pages as visible to everyone. So PostgreSQL never reads the table (the *heap*): `Heap Fetches: 0`.
+- **The report keeps its Seq Scan, and that is correct:** it needs `total_amount` of every order, which is not in any index. Reading the whole table once (8,475 pages, the size of `orders`) is cheaper than jumping through an index a million times.
+
+### What the results say
+
+- The work now grows with the **result**, not with the table: query B reads 4 pages for 3 rows instead of the whole 163 MB table.
+- **C improved the least (31×).** It still needs 50 orders and their roughly 125 items, which sit on different pages, so it reads about 250 pages per call. B needs one order's items, a few pages.
+- After the fix every query takes well under 5 ms at p95. At this level, small effects of the environment are a large part of each number, so the exact speed-ups matter less than their size.
+- The indexes are not free: 30 MB + 5.4 MB on `orders` and 38 MB on `order_items`, about 73 MB in all, and every `INSERT`, `UPDATE` and `DELETE` must now update them too.

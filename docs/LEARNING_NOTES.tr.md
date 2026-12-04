@@ -13,6 +13,7 @@ Bu notlar projeyi bir derse dönüştürür. Her ders öğrenilecek konuları, g
 3. [EXPLAIN ANALYZE ile sorgu planı okumak](#3-explain-analyze-ile-sorgu-planı-okumak)
 4. [Gecikmeyi ölçmek: yüzdelikler](#4-gecikmeyi-ölçmek-yüzdelikler)
 5. [pg_stat_statements ile yavaş sorguları bulmak](#5-pg_stat_statements-ile-yavaş-sorguları-bulmak)
+6. [Uygulamayı durdurmadan indeksle düzeltmek](#6-uygulamayı-durdurmadan-indeksle-düzeltmek)
 
 ---
 
@@ -181,5 +182,40 @@ Bu notlar projeyi bir derse dönüştürür. Her ders öğrenilecek konuları, g
    → Kütüphane sunucu başlarken yüklenmelidir (`shared_preload_libraries`). `track` ise zaten yüklenmiş kütüphanenin normal bir ayarıdır.
 3. Bir sorgunun `pages_per_call` değeri 20.834. Bu projedeki tablo boyutlarıyla bu ne söyler?
    → Her çağrı `order_items` tablosunun tamamını (20.834 sayfa) okuyor: filtrelediği kolonun indeksi yok.
+
+</details>
+
+---
+
+## 6. Uygulamayı durdurmadan indeksle düzeltmek
+
+**Dosya:** [`sql/tr/10_create_indexes.sql`](../sql/tr/10_create_indexes.sql)
+
+**Ana noktalar**
+
+- **En pahalı sebepten başla.** `pg_stat_statements` C ve B sorgularını en üste koydu; ikisi de `order_items` tablosunu baştan sona okuyor, çünkü `order_items.order_id` kolonunun indeksi yok. Tek bir indeks ikisinin de en büyük parçasını düzeltir.
+- **`CREATE INDEX CONCURRENTLY`**, indeks oluşturulurken uygulamanın yazmaya devam etmesine izin verir. Düz bir `CREATE INDEX`, bitene kadar tablodaki her `INSERT`, `UPDATE` ve `DELETE`'i durdurur.
+- **Bileşik indeks** `(customer_id, created_at DESC)`: önce filtre kolonu, sonra sıralama kolonu. PostgreSQL müşteriyi bulur ve kayıtları zaten doğru sırada okur; sıralama gerekmez. Yalnızca `customer_id` ile filtreleyen bir sorgu da bunu kullanabilir; yalnızca `created_at` ile filtreleyen bir sorgu kullanamaz.
+- **Kısmi indeks** `(created_at) WHERE status = 'pending'`: yalnızca bir tür sorgunun ihtiyaç duyduğu satırlar. Daha küçüktür (burada tam bir indeksin yaklaşık dörtte biri) ve güncel tutması daha ucuzdur.
+- **Index-only scan:** İndeks sorgunun ihtiyaç duyduğu her kolonu içeriyorsa ve visibility map sayfaların herkese görünür olduğunu söylüyorsa, PostgreSQL tabloyu hiç okumaz (`Heap Fetches: 0`).
+- **İndeks bedava değildir:** disk alanı kullanır ve her `INSERT`, `UPDATE` ve `DELETE` onu da güncellemek zorundadır. Her kolona değil, gerçek sorguların ihtiyaç duyduğu yerlere indeks ekle.
+- **Aynı şekilde tekrar ölç:** aynı sorgular, aynı değerler, aynı çağrı sayısı, yeni bir etiket (`after_index`). Sonra önceki ve sonraki p95'i karşılaştır.
+
+**Tuzaklar**
+
+- ⚠️ `CREATE INDEX CONCURRENTLY` bir transaction bloğu içinde çalışamaz. pgAdmin'de tek başına çalıştır.
+- ⚠️ `CONCURRENTLY` ile oluşturma başarısız olursa (örneğin iptal edilirse) geride **geçersiz** bir indeks kalır. Okumada kullanılmaz, ama her yazmada yine de güncellenir. `pg_index.indisvalid` değerine bak, sonra `DROP INDEX CONCURRENTLY` ile sil ve yeniden oluştur.
+- ⚠️ Kısmi indeks yalnızca sorgunun `WHERE` koşulu onun koşulunu içerdiğinde kullanılır. `WHERE status = 'paid'`, `WHERE status = 'pending'` ile oluşturulmuş bir indeksi kullanamaz.
+- ⚠️ İndeks ekledikten sonra Seq Scan görmek her zaman hata değildir. Bir tablonun satırlarının çoğuna ihtiyaç duyan bir rapor için tek bir sıralı okuma, bir indeks üzerinden bir milyon kez atlamaktan daha ucuzdur.
+
+<details>
+<summary>Kendini kontrol et</summary>
+
+1. Bu projede neden ilk oluşturulacak indeks `order_items.order_id`?
+   → `pg_stat_statements`, en pahalı iki sorgunun (C ve B) bir siparişin satırlarını bulmak için `order_items` tablosunu baştan sona okuduğunu gösteriyor. Tek bir indeks ikisinin de o kısmını düzeltir.
+2. Bir sorgu yalnızca `created_at` ile filtreliyor. `(customer_id, created_at DESC)` indeksini kullanabilir mi?
+   → Verimli biçimde kullanamaz. İndeks önce `customer_id`'ye göre sıralıdır; `created_at` yalnızca her müşterinin kendi içinde sıralıdır.
+3. "En yüksek cirolu 10 müşteri" raporu indekslerden sonra hâlâ Seq Scan kullanıyor. Bu bir sorun mu?
+   → Hayır. Her siparişin `total_amount` değerine ihtiyaç duyuyor; bu yüzden bütün tabloyu sırayla okumak en ucuz yol.
 
 </details>

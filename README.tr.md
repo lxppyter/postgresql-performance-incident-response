@@ -45,8 +45,9 @@ flowchart LR
 | 5    | [`sql/tr/05_load_data.sql`](sql/tr/05_load_data.sql)   | Deterministik test verisi: 20.000 müşteri, 1.000.000 sipariş, 2.500.000 satır |
 | 6    | [`sql/tr/06_explain_baseline.sql`](sql/tr/06_explain_baseline.sql) | Düzeltmeden önce: mevcut indeksler ve dört tipik sorgunun planı (`EXPLAIN ANALYZE, BUFFERS`) |
 | 7    | [`sql/tr/07_latency_setup.sql`](sql/tr/07_latency_setup.sql) | Ölçüm aracı: `perf` şeması, ölçüm tablosu ve dört sorguyu defalarca çağıran bir procedure |
-| 8    | [`sql/tr/08_measure_latency.sql`](sql/tr/08_measure_latency.sql) | Sorgu başına 200 çağrı ve ortalama, p50, p95, p99 ve en büyük değerle bir rapor |
+| 8    | [`sql/tr/08_measure_latency.sql`](sql/tr/08_measure_latency.sql) | Düzeltmeden önce ve sonra sorgu başına 200 çağrı; ortalama, p50, p95, p99, en büyük değer ve hızlanmayla bir rapor |
 | 9    | [`sql/tr/09_pg_stat_statements.sql`](sql/tr/09_pg_stat_statements.sql) | `pg_stat_statements`: aç (bir yeniden başlatma) ve en çok zaman harcayan komutları listele |
+| 10   | [`sql/tr/10_create_indexes.sql`](sql/tr/10_create_indexes.sql) | Düzeltme: `CONCURRENTLY` ile oluşturulan üç indeks (yabancı anahtar, bileşik, kısmi), bir index-only scan ve Seq Scan'de kalan bir rapor |
 
 ## 4. Nasıl Yeniden Kurulur
 
@@ -59,8 +60,10 @@ flowchart LR
 5. [`sql/tr/06_explain_baseline.sql`](sql/tr/06_explain_baseline.sql) dosyasının her bölümünü ayrı ayrı çalıştır (seç, sonra F5). Her `EXPLAIN`'i iki kez çalıştır ve ikincisini kaydet.
 6. [`sql/tr/07_latency_setup.sql`](sql/tr/07_latency_setup.sql) dosyasını bir kez çalıştır (F5).
 7. [`sql/tr/09_pg_stat_statements.sql`](sql/tr/09_pg_stat_statements.sql) dosyasının 1–7. bölümlerini her birini tek başına olacak şekilde çalıştır. 4. ve 5. bölümler arasında `db` container'ını Docker Desktop'ta yeniden başlat.
-8. [`sql/tr/08_measure_latency.sql`](sql/tr/08_measure_latency.sql) dosyasında önce `CALL`'u tek başına çalıştır (yaklaşık bir dakika), sonra raporu tek başına çalıştır.
+8. [`sql/tr/08_measure_latency.sql`](sql/tr/08_measure_latency.sql) dosyasında 1. bölümü (`before_index` ölçümü, yaklaşık bir dakika) tek başına, sonra raporu (3. bölüm) tek başına çalıştır.
 9. [`sql/tr/09_pg_stat_statements.sql`](sql/tr/09_pg_stat_statements.sql) dosyasının 8. bölümünü çalıştır.
+10. [`sql/tr/10_create_indexes.sql`](sql/tr/10_create_indexes.sql) dosyasının her bölümünü tek başına çalıştır, sonra [`sql/tr/06_explain_baseline.sql`](sql/tr/06_explain_baseline.sql) dosyasının 2–5. bölümlerini tekrar çalıştır.
+11. Sayaçları sıfırla (`09`un 7. bölümü), tekrar ölç (`08`in 2. bölümü, `after_index`), sonra `08`in 3. ve 4. bölümlerini ve `09`un 8. bölümünü çalıştır.
 
 Sonuçlar: [performans sonuçları](evidence/performance-results.tr.md).
 
