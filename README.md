@@ -43,9 +43,10 @@ flowchart LR
 | 3    | [`sql/03_schema.sql`](sql/03_schema.sql)         | `app` schema and three tables; foreign keys **without** indexes, on purpose |
 | 4    | [`sql/04_privileges.sql`](sql/04_privileges.sql) | Least-privilege grants, as in the first project                   |
 | 5    | [`sql/05_load_data.sql`](sql/05_load_data.sql)   | Deterministic test data: 20,000 customers, 1,000,000 orders, 2,500,000 items |
-| 6    | [`sql/06_explain_baseline.sql`](sql/06_explain_baseline.sql) | Before the fix: existing indexes and the plans of three typical queries (`EXPLAIN ANALYZE, BUFFERS`) |
-| 7    | [`sql/07_latency_setup.sql`](sql/07_latency_setup.sql) | Measuring tool: a `perf` schema, a samples table and a procedure that calls the three queries many times |
+| 6    | [`sql/06_explain_baseline.sql`](sql/06_explain_baseline.sql) | Before the fix: existing indexes and the plans of four typical queries (`EXPLAIN ANALYZE, BUFFERS`) |
+| 7    | [`sql/07_latency_setup.sql`](sql/07_latency_setup.sql) | Measuring tool: a `perf` schema, a samples table and a procedure that calls the four queries many times |
 | 8    | [`sql/08_measure_latency.sql`](sql/08_measure_latency.sql) | 200 calls per query and a report with average, p50, p95, p99 and maximum |
+| 9    | [`sql/09_pg_stat_statements.sql`](sql/09_pg_stat_statements.sql) | `pg_stat_statements`: turn it on (one restart) and list the statements that cost the most time |
 
 ## 4. How to Reproduce
 
@@ -57,7 +58,9 @@ flowchart LR
 4. Run [`sql/05_load_data.sql`](sql/05_load_data.sql) without its last statement (about a minute), then run the `VACUUM` statement on its own.
 5. Run each section of [`sql/06_explain_baseline.sql`](sql/06_explain_baseline.sql) on its own (select it, then F5). Run each `EXPLAIN` twice and record the second run.
 6. Run [`sql/07_latency_setup.sql`](sql/07_latency_setup.sql) once (F5).
-7. In [`sql/08_measure_latency.sql`](sql/08_measure_latency.sql), run the `CALL` on its own (about a minute), then the report on its own.
+7. Run sections 1–7 of [`sql/09_pg_stat_statements.sql`](sql/09_pg_stat_statements.sql), each on its own. Restart the `db` container in Docker Desktop between sections 4 and 5.
+8. In [`sql/08_measure_latency.sql`](sql/08_measure_latency.sql), run the `CALL` on its own (about a minute), then the report on its own.
+9. Run section 8 of [`sql/09_pg_stat_statements.sql`](sql/09_pg_stat_statements.sql).
 
 Results: [performance results](evidence/performance-results.md).
 

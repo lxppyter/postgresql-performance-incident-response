@@ -1,10 +1,10 @@
 -- =====================================================================
 -- 08_measure_latency.sql
--- Purpose: Measure the three queries 200 times each and report the
+-- Purpose: Measure the four queries 200 times each and report the
 --          latency distribution: average, p50, p95, p99 and maximum.
 -- Run in:  shop_perf database, as the postgres user.
 -- Usage:   Section 1: run the CALL on its own. It takes about a
---          minute before the index fix (600 calls).
+--          minute before the index fix (800 calls).
 --          Section 2: run the report on its own.
 --          The same file is used again after the fix, with another label.
 -- Turkish version with learning notes: sql/tr/08_measure_latency.sql
@@ -22,7 +22,8 @@
 -- =====================================================================
 
 
--- 1) Measure. Change the label for every new measurement.
+-- 1) Measure. Use a new label for every new measurement; running the
+--    same label again replaces its old samples.
 CALL perf.measure_latency('before_index', 200);
 
 
@@ -39,4 +40,4 @@ SELECT run_label,
 FROM perf.latency_samples
 GROUP BY run_label, query_name
 ORDER BY run_label, query_name;
--- Expected rows_returned per 200 calls: A 2000, B 500, C 10000
+-- Expected rows_returned per 200 calls: A 2000, B 500, C 10000, D 4000

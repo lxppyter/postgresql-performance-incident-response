@@ -12,6 +12,7 @@ Bu notlar projeyi bir derse dönüştürür. Her ders öğrenilecek konuları, g
 2. [Gerçekçi büyüklükte test verisi](#2-gerçekçi-büyüklükte-test-verisi)
 3. [EXPLAIN ANALYZE ile sorgu planı okumak](#3-explain-analyze-ile-sorgu-planı-okumak)
 4. [Gecikmeyi ölçmek: yüzdelikler](#4-gecikmeyi-ölçmek-yüzdelikler)
+5. [pg_stat_statements ile yavaş sorguları bulmak](#5-pg_stat_statements-ile-yavaş-sorguları-bulmak)
 
 ---
 
@@ -145,5 +146,40 @@ Bu notlar projeyi bir derse dönüştürür. Her ders öğrenilecek konuları, g
    → Süreler çok dengeli: neredeyse her çağrı aynı süreyi alıyor. Bir sorun varsa, birkaç şanssız çağrıda değil, her çağrının yaptığı iştedir.
 3. Bir procedure içindeki bir çağrıyı ölçmek için `now()` neden işe yaramaz?
    → Transaction'ın başlangıç saatini döndürür ve içindeki her çağrı için aynıdır. `clock_timestamp()` gerçek saati döndürür.
+
+</details>
+
+---
+
+## 5. pg_stat_statements ile yavaş sorguları bulmak
+
+**Dosyalar:** [`sql/tr/09_pg_stat_statements.sql`](../sql/tr/09_pg_stat_statements.sql), [`sql/tr/06_explain_baseline.sql`](../sql/tr/06_explain_baseline.sql) içindeki D sorgusu
+
+**Ana noktalar**
+
+- Gerçek bir olayda kimse sana yavaş sorguları getirip vermez. İlk bakılacak yer `pg_stat_statements`'tır: "sunucuya en çok zaman kaybettiren sorgular hangileri?" sorusunu cevaplar. `EXPLAIN ANALYZE` ikinci sıradadır ve "bu sorgu neden yavaş?" sorusunu cevaplar.
+- Her **sorgu kalıbı** için bir satır tutar: değerler `$1`, `$2`, ... ile değiştirilir. Yani 200 farklı müşteri için yapılan 200 çağrı, `calls = 200` olan tek bir satırdır.
+- Sunucuya en çok neyin maliyet çıkardığını bulmak için **`total_exec_time`**'a (çağrı × ortalama süre) göre sırala. Milyon kez çağrılan 1 ms'lik bir sorgu, günde bir kez çalışan 5 saniyelik bir rapordan daha pahalı olabilir.
+- `shared_blks_hit + shared_blks_read` değerini `calls`'a bölmek **çağrı başına sayfayı** verir. Bu bir tablonun boyutuna yakınsa, her çağrı o tabloyu baştan sona okuyor demektir.
+- Eklenti sunucu **başlarken** yüklenmelidir (`shared_preload_libraries`); bu yüzden açmak için bir kez yeniden başlatma gerekir. Sonra görünümü okumak istediğin her veritabanında `CREATE EXTENSION` çalıştırılır.
+- `pg_stat_statements.track = 'all'`, fonksiyon ve procedure'lerin **içinde** çalışan komutları da sayar. Varsayılan değer `'top'` ile yalnızca `CALL` listelenirdi. `toplevel` kolonu ikisini ayırır.
+- `pg_stat_statements_reset()` sayaçları sıfırdan başlatır. Bir ölçümden önce sıfırla; böylece eski komutlar karışmaz.
+
+**Tuzaklar**
+
+- ⚠️ `ALTER SYSTEM` tek bir veritabanını değil bütün sunucuyu değiştirir ve yeniden başlatmadan sonra da kalır (`postgresql.auto.conf`). Önce mevcut değeri kontrol et: `shared_preload_libraries`'i ayarlamak listeyi değiştirir; var olan bir kayıt kaybolur.
+- ⚠️ Yeniden başlatma bütün bağlantıları kapatır. Ortak bir sunucuda bunu planla ve diğer kullanıcılara haber ver.
+- ⚠️ `CALL` satırı, içindeki her komutun süresini içerir. Onu diğer satırlarla toplama; aynı süre iki kez sayılır.
+- ⚠️ Sayaçlar son sıfırlamadan beri birikir. Sıfırlama zamanı bilinmeden "1.000 çağrı" bir anlam taşımaz: dakikada mı, ayda mı?
+
+<details>
+<summary>Kendini kontrol et</summary>
+
+1. X sorgusu 2 ms sürüyor ve günde 50.000 kez çağrılıyor. Y raporu 30 sn sürüyor ve günde bir kez çalışıyor. Hangisi sunucuya daha çok zaman kaybettiriyor?
+   → X: 50.000 × 2 ms = günde 100 sn; Y = 30 sn. Ortalama süreye göre değil, toplam süreye göre sırala.
+2. `pg_stat_statements`'ı açmak neden yeniden başlatma gerektiriyor da `pg_stat_statements.track` gerektirmiyor?
+   → Kütüphane sunucu başlarken yüklenmelidir (`shared_preload_libraries`). `track` ise zaten yüklenmiş kütüphanenin normal bir ayarıdır.
+3. Bir sorgunun `pages_per_call` değeri 20.834. Bu projedeki tablo boyutlarıyla bu ne söyler?
+   → Her çağrı `order_items` tablosunun tamamını (20.834 sayfa) okuyor: filtrelediği kolonun indeksi yok.
 
 </details>

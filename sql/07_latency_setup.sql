@@ -1,12 +1,15 @@
 -- =====================================================================
 -- 07_latency_setup.sql
 -- Purpose: Create a small measuring tool: a table that stores the
---          duration of every call, and a procedure that calls the three
+--          duration of every call, and a procedure that calls the four
 --          queries from 06_explain_baseline.sql many times with
 --          different values.
 -- Run in:  shop_perf database, as the postgres user.
 -- Usage:   Run the whole file once (F5). It only creates objects;
 --          the measurement itself is started in 08_measure_latency.sql.
+--          If the schema and the table already exist (for example, from
+--          a version of this file without query D), run only section 3:
+--          it replaces the procedure.
 -- Turkish version with learning notes: sql/tr/07_latency_setup.sql
 --
 -- One EXPLAIN ANALYZE shows ONE call. Users feel the distribution of
@@ -25,9 +28,10 @@ CREATE SCHEMA perf;
 CREATE TABLE perf.latency_samples (
     id             bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_label      text        NOT NULL,   -- e.g. 'before_index', 'after_index'
-    query_name     text        NOT NULL,   -- A, B or C, as in 06_explain_baseline.sql
+    query_name     text        NOT NULL,   -- A, B, C or D, as in 06_explain_baseline.sql
     call_no        integer     NOT NULL,
-    param          bigint      NOT NULL,   -- the customer_id or order_id that was used
+    param          bigint      NOT NULL,   -- the customer_id or order_id that was used;
+                                           -- for D, minutes after 2025-01-01
     rows_returned  bigint      NOT NULL,
     duration_ms    numeric     NOT NULL,
     measured_at    timestamptz NOT NULL DEFAULT clock_timestamp()
@@ -37,7 +41,7 @@ CREATE TABLE perf.latency_samples (
 -- 3) The procedure that makes the calls
 --    clock_timestamp() returns the real time at the moment it is called.
 --    now() would not work: it returns the start time of the transaction,
---    which is the same for every call in this procedure (project 2, r4).
+--    which is the same for every call in this procedure (as seen in project 2).
 --
 --    The values are deterministic but spread over the whole table:
 --    (n * 7919) % 20000 jumps around instead of counting 1, 2, 3, ...
@@ -45,7 +49,10 @@ CREATE TABLE perf.latency_samples (
 --
 --    EXECUTE ... USING sends the value as a parameter, as an
 --    application would. GET DIAGNOSTICS reads how many rows came back.
-CREATE PROCEDURE perf.measure_latency(p_label text, p_calls integer DEFAULT 200)
+--
+--    Running the same label again replaces its old samples, so a
+--    repeated measurement never mixes with an earlier one.
+CREATE OR REPLACE PROCEDURE perf.measure_latency(p_label text, p_calls integer DEFAULT 200)
 LANGUAGE plpgsql
 AS $$
 DECLARE
@@ -54,6 +61,8 @@ DECLARE
     v_rows     bigint;
     v_started  timestamptz;
 BEGIN
+    DELETE FROM perf.latency_samples WHERE run_label = p_label;
+
     FOR n IN 1 .. p_calls LOOP
 
         -- Query A: the 10 latest orders of one customer
@@ -95,6 +104,23 @@ BEGIN
         GET DIAGNOSTICS v_rows = ROW_COUNT;
         INSERT INTO perf.latency_samples (run_label, query_name, call_no, param, rows_returned, duration_ms)
         VALUES (p_label, 'C', n, v_param, v_rows,
+                extract(epoch FROM clock_timestamp() - v_started) * 1000);
+
+        -- Query D: the 20 latest pending orders before a point in time.
+        --          The point moves between about a week and 23 months
+        --          after 2025-01-01, so there are always enough rows.
+        v_param   := 10000 + (n * 7919) % 990000;
+        v_started := clock_timestamp();
+        EXECUTE 'SELECT id, customer_id, total_amount, created_at
+                 FROM app.orders
+                 WHERE status = ''pending''
+                   AND created_at < $1
+                 ORDER BY created_at DESC
+                 LIMIT 20'
+        USING timestamptz '2025-01-01 00:00:00+00' + v_param * interval '1 minute';
+        GET DIAGNOSTICS v_rows = ROW_COUNT;
+        INSERT INTO perf.latency_samples (run_label, query_name, call_no, param, rows_returned, duration_ms)
+        VALUES (p_label, 'D', n, v_param, v_rows,
                 extract(epoch FROM clock_timestamp() - v_started) * 1000);
 
     END LOOP;

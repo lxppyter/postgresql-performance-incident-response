@@ -1,6 +1,6 @@
 -- =====================================================================
 -- 06_explain_baseline.sql
--- Purpose: Look inside three typical application queries BEFORE any
+-- Purpose: Look inside four typical application queries BEFORE any
 --          fix: which indexes exist, which plan PostgreSQL chooses,
 --          how many rows it throws away and how many pages it reads.
 -- Run in:  shop_perf database, as the postgres user.
@@ -63,7 +63,22 @@ GROUP BY o.id, o.created_at
 ORDER BY o.created_at DESC;
 
 
--- 5) How big are the tables, in 8 kB pages?
+-- 5) Query D: operations screen: the 20 latest orders that are still
+--    'pending' before a given time (in the application, for example,
+--    "older than 7 days"). The time is fixed here so that every run
+--    gives the same result.
+--    Returns 20 rows. A quarter of all orders are 'pending'; the query
+--    needs only a small part of them, but it has to look at all orders.
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, customer_id, total_amount, created_at
+FROM app.orders
+WHERE status = 'pending'
+  AND created_at < timestamptz '2026-06-01 00:00:00+00'
+ORDER BY created_at DESC
+LIMIT 20;
+
+
+-- 6) How big are the tables, in 8 kB pages?
 --    Compare these numbers with the Buffers lines of the plans above.
 SELECT relname                                AS table_name,
        relpages                               AS pages,

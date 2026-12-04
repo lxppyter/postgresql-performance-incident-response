@@ -4,11 +4,11 @@
 
 -- =====================================================================
 -- 08_measure_latency.sql
--- Amaç: Üç sorguyu 200'er kez ölçmek ve gecikme dağılımını raporlamak:
+-- Amaç: Dört sorguyu 200'er kez ölçmek ve gecikme dağılımını raporlamak:
 --       ortalama, p50, p95, p99 ve en büyük değer.
 -- Çalıştırma yeri: shop_perf veritabanı, postgres kullanıcısı.
 -- Kullanım: 1. bölüm: CALL'u tek başına çalıştır. İndeks düzeltmesinden
---           önce yaklaşık bir dakika sürer (600 çağrı).
+--           önce yaklaşık bir dakika sürer (800 çağrı).
 --           2. bölüm: raporu tek başına çalıştır.
 --           Aynı dosya düzeltmeden sonra başka bir etiketle tekrar kullanılır.
 --
@@ -25,7 +25,8 @@
 -- =====================================================================
 
 
--- 1) Ölç. Her yeni ölçümde etiketi değiştir.
+-- 1) Ölç. Her yeni ölçüm için yeni bir etiket kullan; aynı etiketi
+--    tekrar çalıştırmak eski ölçümlerini siler.
 CALL perf.measure_latency('before_index', 200);
 
 
@@ -42,4 +43,4 @@ SELECT run_label,
 FROM perf.latency_samples
 GROUP BY run_label, query_name
 ORDER BY run_label, query_name;
--- 200 çağrı için beklenen rows_returned: A 2000, B 500, C 10000
+-- 200 çağrı için beklenen rows_returned: A 2000, B 500, C 10000, D 4000

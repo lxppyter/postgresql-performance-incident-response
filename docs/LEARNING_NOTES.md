@@ -12,6 +12,7 @@ These notes turn this project into a course. Each lesson lists the topics to lea
 2. [Test data at a realistic size](#2-test-data-at-a-realistic-size)
 3. [Reading a query plan with EXPLAIN ANALYZE](#3-reading-a-query-plan-with-explain-analyze)
 4. [Measuring latency: percentiles](#4-measuring-latency-percentiles)
+5. [Finding slow queries with pg_stat_statements](#5-finding-slow-queries-with-pg_stat_statements)
 
 ---
 
@@ -145,5 +146,40 @@ These notes turn this project into a course. Each lesson lists the topics to lea
    → The durations are very even: almost every call takes about the same time. The problem, if any, is the work every call does, not a few unlucky calls.
 3. Why does `now()` not work for timing a call inside a procedure?
    → It returns the start time of the transaction, which is the same for every call in it. `clock_timestamp()` returns the real time.
+
+</details>
+
+---
+
+## 5. Finding slow queries with pg_stat_statements
+
+**Files:** [`sql/09_pg_stat_statements.sql`](../sql/09_pg_stat_statements.sql), query D in [`sql/06_explain_baseline.sql`](../sql/06_explain_baseline.sql)
+
+**Key points**
+
+- In a real incident, nobody gives you the slow queries. `pg_stat_statements` is the first place to look: it answers "which queries cost the server the most time?" `EXPLAIN ANALYZE` comes second and answers "why is this query slow?"
+- It keeps one row per **query shape**: the values are replaced by `$1`, `$2`, ... So 200 calls for 200 different customers are one row with `calls = 200`.
+- Sort by **`total_exec_time`** (calls × mean time) to find what costs the server the most. A 1 ms query called a million times can cost more than a 5-second report that runs once a day.
+- `shared_blks_hit + shared_blks_read` divided by `calls` gives the **pages per call**. If it is close to the size of a table, every call reads that table completely.
+- The extension must be loaded when the server **starts** (`shared_preload_libraries`), so turning it on needs one restart. Then `CREATE EXTENSION` in each database where you want to read the view.
+- `pg_stat_statements.track = 'all'` also counts statements that run **inside** functions and procedures. With the default, `'top'`, only the `CALL` would be listed. The `toplevel` column tells them apart.
+- `pg_stat_statements_reset()` starts the counters from zero. Reset before a measurement, so that old statements do not mix in.
+
+**Pitfalls**
+
+- ⚠️ `ALTER SYSTEM` changes the whole server, not one database, and stays after a restart (`postgresql.auto.conf`). Check the current value first: setting `shared_preload_libraries` replaces the list, so an existing entry would be lost.
+- ⚠️ A restart closes every connection. On a shared server, plan it and tell the other users.
+- ⚠️ The `CALL` row contains the time of every statement inside it. Do not add it to the other rows; that counts the same time twice.
+- ⚠️ The counters grow from the last reset. Without the reset time, "1,000 calls" has no meaning: 1,000 per minute or per month?
+
+<details>
+<summary>Check yourself</summary>
+
+1. Query X takes 2 ms and is called 50,000 times a day. Report Y takes 30 s and runs once a day. Which one costs the server more time?
+   → X: 50,000 × 2 ms = 100 s a day, Y = 30 s. Sort by total time, not by mean time.
+2. Why does turning on `pg_stat_statements` need a restart, while `pg_stat_statements.track` does not?
+   → The library must be loaded when the server starts (`shared_preload_libraries`). `track` is a normal setting of the already loaded library.
+3. `pages_per_call` of a query is 20,834. What does that say, with the table sizes of this project?
+   → Every call reads the whole `order_items` table (20,834 pages): its filter column has no index.
 
 </details>

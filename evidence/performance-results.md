@@ -20,35 +20,60 @@ pgAdmin lists the indexes behind constraints under *Constraints*, so the *Indexe
 
 ## 2. Query plans before the fix
 
-[`sql/06_explain_baseline.sql`](../sql/06_explain_baseline.sql), second run of each query. Screenshots: [`03_explain_orders_by_customer.png`](03_explain_orders_by_customer.png), [`03_explain_items_by_order.png`](03_explain_items_by_order.png), [`03_explain_join_1.png`](03_explain_join_1.png), [`03_explain_join_2.png`](03_explain_join_2.png)
+[`sql/06_explain_baseline.sql`](../sql/06_explain_baseline.sql), second run of each query. Screenshots: [`03_explain_orders_by_customer.png`](03_explain_orders_by_customer.png), [`03_explain_items_by_order.png`](03_explain_items_by_order.png), [`03_explain_join_1.png`](03_explain_join_1.png), [`03_explain_join_2.png`](03_explain_join_2.png), [`03_explain_pending_orders.png`](03_explain_pending_orders.png)
 
 | Query | Returns | Plan | Rows read and thrown away | Execution time |
 | ----- | ------- | ---- | ------------------------- | -------------- |
 | A: 10 latest orders of a customer | 10 rows | Parallel Seq Scan on `orders` (3 processes) | 333,317 per process × 3 ≈ 1,000,000 | 34.8 ms |
 | B: items of an order | 3 rows | Parallel Seq Scan on `order_items` | all 2,500,000 rows except 3 | 76.1 ms |
 | C: a customer's orders with item counts | 50 rows | Parallel Hash Join over **two** seq scans | both tables, completely | 186.9 ms |
+| D: 20 latest pending orders before a date | 20 rows | Parallel Seq Scan on `orders`, then a top-N heapsort | about 814,000 (every order that is not pending or is too new) | 71.1 ms |
 
 **Query B in pages:** `shared hit=4,472` + `shared read=16,362` = **20,834 pages ≈ 163 MB**, exactly the size of `order_items`. To return 3 rows, the whole table was read.
 
+**Query D in pages:** `shared hit=6,609` + `shared read=1,942` = 8,551 pages. The scan node itself reads 8,475 pages, the size of `orders`; the rest are small system pages read by the parallel worker processes. `top-N heapsort` keeps only the best 20 rows in 27 kB of memory, but to find them, every order is looked at.
+
 ### What the plans say
 
-- All three queries read **every page** of the tables they touch, because the columns they filter or join on (`customer_id`, `order_id`) have no index.
+- All four queries read **every page** of the tables they touch, because the columns they filter or join on (`customer_id`, `order_id`, `status` with `created_at`) have no index.
 - The work grows with the **table**, not with the result: query B returns 3 rows and reads 163 MB.
 - The times look acceptable for one call. Section 3 measures many calls.
 
 ## 3. Latency before the fix
 
-[`sql/08_measure_latency.sql`](../sql/08_measure_latency.sql), run label `before_index`: 200 calls per query, each with a different customer or order. The `CALL` took 45.5 s in pgAdmin. Screenshot: [`04_latency_before.png`](04_latency_before.png)
+[`sql/08_measure_latency.sql`](../sql/08_measure_latency.sql), run label `before_index`: 200 calls per query, each with a different customer, order or date. `pg_stat_statements` was on during this run (section 4). Screenshot: [`04_latency_before.png`](04_latency_before.png)
 
 | Query | Calls | avg (ms) | p50 (ms) | p95 (ms) | p99 (ms) | max (ms) | Rows returned |
 | ----- | ----- | -------- | -------- | -------- | -------- | -------- | ------------- |
-| A: 10 latest orders of a customer | 200 | 41.15 | 40.12 | 48.68 | 60.94 | 70.16 | 2,000 (10 per call) |
-| B: items of an order | 200 | 73.47 | 72.73 | 83.80 | 99.06 | 115.92 | 500 (2.5 per call on average) |
-| C: a customer's orders with item counts | 200 | 112.06 | 111.00 | 125.23 | 149.40 | 151.85 | 10,000 (50 per call) |
+| A: 10 latest orders of a customer | 200 | 27.13 | 26.78 | 31.73 | 36.42 | 46.23 | 2,000 (10 per call) |
+| B: items of an order | 200 | 63.41 | 62.72 | 70.51 | 87.52 | 128.30 | 500 (2.5 per call on average) |
+| C: a customer's orders with item counts | 200 | 102.95 | 102.78 | 115.15 | 129.03 | 142.29 | 10,000 (50 per call) |
+| D: 20 latest pending orders before a date | 200 | 45.16 | 43.46 | 61.80 | 65.27 | 68.35 | 4,000 (20 per call) |
 
 ### What the numbers say
 
-- **p50 and p95 are close:** p95 is only 13–21% above p50 (query B: (83.80 − 72.73) / 72.73 ≈ 15%). Almost every call takes about the same time, because every call reads the whole table. The problem is the work **every** call does, not a few unlucky calls.
-- **Average ≈ p50:** with such an even distribution, the average hides nothing here. It would hide a tail if the durations were uneven (lesson 1).
-- **The small tail** (p99, max) comes from the environment, not from the queries: other work on the machine, Docker Desktop, background processes such as the checkpointer. All calls do the same work, so the extra time is waiting, not reading.
+- **p50 and p95 are close for A, B and C:** p95 is only 12–19% above p50 (query B: (70.51 − 62.72) / 62.72 ≈ 12%). Almost every call takes about the same time, because every call reads the whole table. The problem is the work **every** call does, not a few unlucky calls.
+- **Query D has a wider spread** (p95 is 42% above p50). Every call reads the whole table too, but the date changes from call to call, so the number of orders that pass the filter and go into the sort changes as well. This is probably why some calls do a little more work.
+- **The small tail** (p99, max) of A, B and C comes from the environment, not from the queries: other work on the machine, Docker Desktop, background processes such as the checkpointer.
 - The rows returned match the expected values, so every call did the work it was meant to do.
+- **Runs on the same machine differ.** A first run with A, B and C only (before query D was added) was 9–52% slower than this one, for the same work. This run replaced it. The measurement after the fix is made right after this one, under the same conditions.
+
+## 4. Finding the cause with pg_stat_statements
+
+[`sql/09_pg_stat_statements.sql`](../sql/09_pg_stat_statements.sql), after a counter reset and the measurement in section 3. Screenshot: [`05_pg_stat_statements.png`](05_pg_stat_statements.png)
+
+Statements that ran inside the measuring procedure (`toplevel = false`), sorted by total time:
+
+| Rank | Query | Calls | Pages per call | Which table is read completely |
+| ---- | ----- | ----- | -------------- | ------------------------------ |
+| 1 | C: a customer's orders with item counts | 200 | 29,325 | both: `orders` 8,475 + `order_items` 20,834 |
+| 2 | B: items of an order | 200 | 20,834 | `order_items` |
+| 3 | D: 20 latest pending orders before a date | 200 | 8,551 | `orders` |
+| 4 | A: 10 latest orders of a customer | 200 | 8,475 | `orders` |
+
+The `CALL` of the procedure is listed above them with the time of everything inside it, so it is not added to these rows. The `INSERT` and `DELETE` of the measuring tool cost almost nothing.
+
+### What the list says
+
+- Without opening a single plan, the list shows that **every call** of every application query reads at least one whole table: the pages per call match the table sizes.
+- The two most expensive queries, C and B, share one cause: **`order_items.order_id` has no index.** One index fixes the biggest part of both. That is the first fix.
