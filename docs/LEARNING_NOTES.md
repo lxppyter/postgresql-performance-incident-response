@@ -15,6 +15,7 @@ These notes turn this project into a course. Each lesson lists the topics to lea
 5. [Finding slow queries with pg_stat_statements](#5-finding-slow-queries-with-pg_stat_statements)
 6. [Fixing with indexes, without stopping the application](#6-fixing-with-indexes-without-stopping-the-application)
 7. [A live incident: a session that blocks the others](#7-a-live-incident-a-session-that-blocks-the-others)
+8. [Preventing it: time limits per role](#8-preventing-it-time-limits-per-role)
 
 ---
 
@@ -259,5 +260,43 @@ These notes turn this project into a course. Each lesson lists the topics to lea
    → The owner knows whether the work should be committed or thrown away. Terminating always throws it away and closes the connection, which the application may not expect.
 4. What is the difference between blocking and a deadlock?
    → Blocking: one waits for the other, and it ends when the other finishes. Deadlock: both wait for each other; it never ends by itself, so PostgreSQL cancels one.
+
+</details>
+
+---
+
+## 8. Preventing it: time limits per role
+
+**File:** [`sql/12_role_timeouts.sql`](../sql/12_role_timeouts.sql)
+
+**Key points**
+
+- **Three limits, three different questions:**
+  - `lock_timeout`: how long may one statement **wait for a lock**?
+  - `statement_timeout`: how long may one statement **run** in total?
+  - `idle_in_transaction_session_timeout`: how long may a session **sit idle with an open transaction**? Then the session is ended and its transaction rolled back, which releases its locks.
+- **`ALTER ROLE ... IN DATABASE ... SET`** stores a default for one role in one database. Every new login of that role gets it, without a change in the application. Other databases are not affected.
+- **Different roles, different limits.** The application (`app_user`) runs short statements and must never hang, so its limits are seconds. Reports (`report_user`) may run longer, so their `statement_timeout` is larger.
+- **`lock_timeout` shorter than `statement_timeout`**, so a lock wait fails with its own, clearer error: *lock timeout*, not *statement timeout*.
+- **Check where a value comes from:** `pg_settings.source = 'database user'` means it came from `ALTER ROLE ... IN DATABASE`. The stored settings are in `pg_db_role_setting`.
+
+**Pitfalls**
+
+- ⚠️ The settings are read **at login**. Connections that were already open keep their old values, and `SET ROLE app_user` does not load them either. Test with a new connection.
+- ⚠️ Check **who** you are before a test: `SELECT current_user;`. In this lab, after a lost connection pgAdmin reconnected tab 2 as `postgres`, which has none of the limits, and the idle test silently did nothing. The `pg_stat_activity` watch query (filtered on `usename = 'app_user'`) returned no rows and showed the mistake.
+- ⚠️ When PostgreSQL ends a session, the client may show only a general "connection lost" message. The exact reason (`terminating connection due to idle-in-transaction timeout`) is in the **server log**.
+- ⚠️ These are defaults, not security controls: a session can change them with `SET statement_timeout = 0`. They protect against mistakes, not against someone who wants to get around them.
+- ⚠️ Do not set `statement_timeout` on the whole server (`ALTER SYSTEM`) without thinking: maintenance work such as `VACUUM`, `CREATE INDEX` or a backup run by a role with that limit would be cancelled too.
+- ⚠️ Too short a limit turns slow moments into errors. Choose values from the measured latency (here p95 is well under 5 ms after the fix, so 5 s leaves a lot of room) and make the application retry or report the error.
+
+<details>
+<summary>Check yourself</summary>
+
+1. A session ran `BEGIN; UPDATE ...` and then nothing for 10 minutes. Which setting ends it, and what happens to its change?
+   → `idle_in_transaction_session_timeout`. The session is ended and its transaction is rolled back, so the change is lost and the lock is released.
+2. Why does `lock_timeout` not stop a slow query that waits for no lock, for example a big report?
+   → It limits only the time spent **waiting for a lock**. A statement that runs too long is limited by `statement_timeout`.
+3. You ran `ALTER ROLE app_user IN DATABASE shop_perf SET lock_timeout = '3s'` and then checked with `SHOW lock_timeout` in your open `app_user` connection. It shows 0. Why?
+   → The setting is read at login. Open a new connection.
 
 </details>

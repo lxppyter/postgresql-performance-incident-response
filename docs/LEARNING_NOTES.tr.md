@@ -15,6 +15,7 @@ Bu notlar projeyi bir derse dönüştürür. Her ders öğrenilecek konuları, g
 5. [pg_stat_statements ile yavaş sorguları bulmak](#5-pg_stat_statements-ile-yavaş-sorguları-bulmak)
 6. [Uygulamayı durdurmadan indeksle düzeltmek](#6-uygulamayı-durdurmadan-indeksle-düzeltmek)
 7. [Canlı bir olay: diğerlerini bekleten oturum](#7-canlı-bir-olay-diğerlerini-bekleten-oturum)
+8. [Önlemek: rol bazında zaman sınırları](#8-önlemek-rol-bazında-zaman-sınırları)
 
 ---
 
@@ -259,5 +260,43 @@ Bu notlar projeyi bir derse dönüştürür. Her ders öğrenilecek konuları, g
    → Sahibi işin kaydedilmesi mi, atılması mı gerektiğini bilir. Sonlandırmak işi her zaman atar ve bağlantıyı kapatır; uygulama bunu beklemiyor olabilir.
 4. Bekletme ile deadlock arasındaki fark ne?
    → Bekletme: biri diğerini bekler ve diğeri bitince sona erer. Deadlock: ikisi birbirini bekler; kendiliğinden bitmez, bu yüzden PostgreSQL birini iptal eder.
+
+</details>
+
+---
+
+## 8. Önlemek: rol bazında zaman sınırları
+
+**Dosya:** [`sql/tr/12_role_timeouts.sql`](../sql/tr/12_role_timeouts.sql)
+
+**Ana noktalar**
+
+- **Üç sınır, üç farklı soru:**
+  - `lock_timeout`: tek bir komut bir **kilidi** ne kadar **bekleyebilir**?
+  - `statement_timeout`: tek bir komut toplamda ne kadar **çalışabilir**?
+  - `idle_in_transaction_session_timeout`: bir oturum **açık bir transaction'la** ne kadar **boşta kalabilir**? Sonra oturum sonlandırılır ve transaction'ı geri alınır; bu da kilitlerini bırakır.
+- **`ALTER ROLE ... IN DATABASE ... SET`**, bir rol için bir veritabanında varsayılan bir değer saklar. O rolün her yeni girişi bunu alır; uygulamada değişiklik gerekmez. Diğer veritabanları etkilenmez.
+- **Farklı roller, farklı sınırlar.** Uygulama (`app_user`) kısa komutlar çalıştırır ve asla takılı kalmamalı; bu yüzden sınırları saniyelerle ölçülür. Raporlar (`report_user`) daha uzun sürebilir; bu yüzden `statement_timeout` değerleri daha büyüktür.
+- **`lock_timeout`, `statement_timeout`'tan kısa**; böylece bir kilit beklemesi kendi, daha anlaşılır hatasıyla biter: *statement timeout* değil, *lock timeout*.
+- **Değerin nereden geldiğini kontrol et:** `pg_settings.source = 'database user'`, değerin `ALTER ROLE ... IN DATABASE`'den geldiği anlamına gelir. Saklanan ayarlar `pg_db_role_setting` içindedir.
+
+**Tuzaklar**
+
+- ⚠️ Ayarlar **giriş sırasında** okunur. Önceden açık olan bağlantılar eski değerlerini korur; `SET ROLE app_user` da onları yüklemez. Yeni bir bağlantıyla dene.
+- ⚠️ Bir testten önce **kim** olduğunu kontrol et: `SELECT current_user;`. Bu laboratuvarda bağlantı koptuktan sonra pgAdmin sekme 2'yi `postgres` olarak yeniden bağladı; `postgres`'in bu sınırlardan hiçbiri yok ve boşta bekleme testi sessizce hiçbir şey yapmadı. Hatayı `pg_stat_activity` izleme sorgusu (`usename = 'app_user'` filtresiyle) hiç satır döndürmeyerek gösterdi.
+- ⚠️ PostgreSQL bir oturumu sonlandırdığında istemci yalnızca genel bir "bağlantı koptu" mesajı gösterebilir. Gerçek sebep (`terminating connection due to idle-in-transaction timeout`) **sunucu log'unda** yazar.
+- ⚠️ Bunlar güvenlik kontrolü değil, varsayılan değerlerdir: bir oturum onları `SET statement_timeout = 0` ile değiştirebilir. Hatalara karşı korurlar, onları aşmak isteyen birine karşı değil.
+- ⚠️ `statement_timeout`'u düşünmeden bütün sunucuya (`ALTER SYSTEM`) koyma: bu sınıra sahip bir rolün çalıştırdığı `VACUUM`, `CREATE INDEX` veya yedekleme gibi bakım işleri de iptal edilir.
+- ⚠️ Çok kısa bir sınır, yavaş anları hataya çevirir. Değerleri ölçülen gecikmeye göre seç (burada düzeltmeden sonra p95 5 ms'nin çok altında, yani 5 sn çok geniş bir pay bırakıyor) ve uygulamanın hatayı tekrar denemesini veya bildirmesini sağla.
+
+<details>
+<summary>Kendini kontrol et</summary>
+
+1. Bir oturum `BEGIN; UPDATE ...` çalıştırdı ve sonra 10 dakika hiçbir şey yapmadı. Hangi ayar onu sonlandırır ve değişikliğine ne olur?
+   → `idle_in_transaction_session_timeout`. Oturum sonlandırılır ve transaction'ı geri alınır; değişiklik kaybolur ve kilit bırakılır.
+2. `lock_timeout` neden hiçbir kilit beklemeyen yavaş bir sorguyu, örneğin büyük bir raporu, durdurmaz?
+   → Yalnızca **bir kilidi beklerken** geçen süreyi sınırlar. Çok uzun çalışan bir komutu `statement_timeout` sınırlar.
+3. `ALTER ROLE app_user IN DATABASE shop_perf SET lock_timeout = '3s'` çalıştırdın, sonra açık olan `app_user` bağlantında `SHOW lock_timeout` ile kontrol ettin. 0 gösteriyor. Neden?
+   → Ayar giriş sırasında okunur. Yeni bir bağlantı aç.
 
 </details>

@@ -63,7 +63,34 @@ A transaction was opened and left open. An `UPDATE` keeps its row lock until the
 | Short transactions in the application | Never wait for a user, a network call or a file inside a transaction |
 | Monitoring | Alert when a session is `idle in transaction` for more than a few minutes, or when `pg_blocking_pids()` returns rows for longer than a few seconds |
 
-**Follow-up:** set these limits per role (for example `ALTER ROLE app_user SET ...`), so they apply to every new connection of that role without changing the application.
+**Follow-up, done:** the limits are set per role in [`sql/12_role_timeouts.sql`](../sql/12_role_timeouts.sql) (`app_user`: `lock_timeout` 3 s, `statement_timeout` 5 s, `idle_in_transaction_session_timeout` 1 min; `report_user`: 30 s and 5 min), so they apply to every new connection of that role without changing the application.
+
+### Prevention, tested
+
+Each limit was tested with a new `app_user` connection to `shop_perf`. The settings showed `source = 'database user'`, so they came from the role, not from the session.
+
+| Test | Without the limit (the incident) | With the limit |
+| ---- | -------------------------------- | -------------- |
+| `SELECT pg_sleep(10)` | runs 10 s | cancelled after 5 s: *canceling statement due to statement timeout* |
+| `UPDATE` of an order locked by another session | waited more than 3 minutes | cancelled after 3.03 s: *canceling statement due to lock timeout* |
+| `BEGIN; UPDATE ...` and then nothing | held the lock until a person acted | after 1 minute PostgreSQL ended the session and rolled back its change; the order stayed `shipped` |
+
+The server log records the reason of the last test:
+
+```text
+2026-12-04 23:20:24.341 UTC [14713] user=app_user db=shop_perf client=172.18.0.1 FATAL:  terminating connection due to idle-in-transaction timeout
+```
+
+pgAdmin showed only a general "lost the database connection" message; the exact reason is in the log.
+
+| Screenshot | What it shows |
+| ---------- | ------------- |
+| [`15_role_settings.png`](../evidence/15_role_settings.png) | `pg_db_role_setting`: the limits of `app_user` and `report_user` in `shop_perf` |
+| [`16_app_user_settings.png`](../evidence/16_app_user_settings.png) | A new `app_user` connection: the three values with `source = 'database user'` |
+| [`17_idle_timeout_watch.png`](../evidence/17_idle_timeout_watch.png) | `pg_stat_activity`: the `app_user` session `idle in transaction`, before the timeout |
+| [`18_server_log_idle_timeout.png`](../evidence/18_server_log_idle_timeout.png) | The server log line above |
+
+**A mistake during the test, and how it was found:** after a lost connection, pgAdmin reconnected the test tab as `postgres`, which has none of these limits, so the first idle test did nothing. The watch query on `pg_stat_activity` (filtered on `usename = 'app_user'`) returned no rows, which showed the problem. Lesson: check `current_user` before a test.
 
 ## Lessons
 

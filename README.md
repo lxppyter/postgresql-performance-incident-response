@@ -49,6 +49,7 @@ flowchart LR
 | 9    | [`sql/09_pg_stat_statements.sql`](sql/09_pg_stat_statements.sql) | `pg_stat_statements`: turn it on (one restart) and list the statements that cost the most time |
 | 10   | [`sql/10_create_indexes.sql`](sql/10_create_indexes.sql) | The fix: three indexes created with `CONCURRENTLY` (foreign key, composite, partial), an index-only scan and a report that keeps its Seq Scan |
 | 11   | [`sql/11_blocking_incident.sql`](sql/11_blocking_incident.sql) | A live incident in three pgAdmin tabs: one session blocks another; diagnose with `pg_stat_activity`, `pg_blocking_pids` and `pg_locks`, resolve with `ROLLBACK`, then with `pg_terminate_backend` as a last resort, and try `lock_timeout` |
+| 12   | [`sql/12_role_timeouts.sql`](sql/12_role_timeouts.sql) | Prevention: per-role time limits (`lock_timeout`, `statement_timeout`, `idle_in_transaction_session_timeout`) for `app_user` and `report_user`, each tested as `app_user` |
 
 ## 4. How to Reproduce
 
@@ -66,6 +67,7 @@ flowchart LR
 10. Run each section of [`sql/10_create_indexes.sql`](sql/10_create_indexes.sql) on its own, then sections 2–5 of [`sql/06_explain_baseline.sql`](sql/06_explain_baseline.sql) again.
 11. Reset the counters (section 7 of `09`), measure again (section 2 of `08`, `after_index`), then run sections 3 and 4 of `08` and section 8 of `09`.
 12. Open three Query Tool tabs on `shop_perf`, open [`sql/11_blocking_incident.sql`](sql/11_blocking_incident.sql) in each, and run its sections in order, each in the tab it names.
+13. Run [`sql/12_role_timeouts.sql`](sql/12_role_timeouts.sql) section by section: tab 1 as `postgres`, tab 2 as a new `app_user` connection to `shop_perf`.
 
 Results: [performance results](evidence/performance-results.md) and the [incident report](docs/incident-report.md).
 

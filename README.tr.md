@@ -49,6 +49,7 @@ flowchart LR
 | 9    | [`sql/tr/09_pg_stat_statements.sql`](sql/tr/09_pg_stat_statements.sql) | `pg_stat_statements`: aç (bir yeniden başlatma) ve en çok zaman harcayan komutları listele |
 | 10   | [`sql/tr/10_create_indexes.sql`](sql/tr/10_create_indexes.sql) | Düzeltme: `CONCURRENTLY` ile oluşturulan üç indeks (yabancı anahtar, bileşik, kısmi), bir index-only scan ve Seq Scan'de kalan bir rapor |
 | 11   | [`sql/tr/11_blocking_incident.sql`](sql/tr/11_blocking_incident.sql) | Üç pgAdmin sekmesinde canlı bir olay: bir oturum diğerini bekletiyor; `pg_stat_activity`, `pg_blocking_pids` ve `pg_locks` ile teşhis, `ROLLBACK` ile çözüm, son çare olarak `pg_terminate_backend` ve `lock_timeout` denemesi |
+| 12   | [`sql/tr/12_role_timeouts.sql`](sql/tr/12_role_timeouts.sql) | Önlem: `app_user` ve `report_user` için rol bazında zaman sınırları (`lock_timeout`, `statement_timeout`, `idle_in_transaction_session_timeout`); her biri `app_user` olarak denendi |
 
 ## 4. Nasıl Yeniden Kurulur
 
@@ -66,6 +67,7 @@ flowchart LR
 10. [`sql/tr/10_create_indexes.sql`](sql/tr/10_create_indexes.sql) dosyasının her bölümünü tek başına çalıştır, sonra [`sql/tr/06_explain_baseline.sql`](sql/tr/06_explain_baseline.sql) dosyasının 2–5. bölümlerini tekrar çalıştır.
 11. Sayaçları sıfırla (`09`un 7. bölümü), tekrar ölç (`08`in 2. bölümü, `after_index`), sonra `08`in 3. ve 4. bölümlerini ve `09`un 8. bölümünü çalıştır.
 12. `shop_perf` üzerinde üç Query Tool sekmesi aç, [`sql/tr/11_blocking_incident.sql`](sql/tr/11_blocking_incident.sql) dosyasını her birinde aç ve bölümlerini sırayla, her birini belirttiği sekmede çalıştır.
+13. [`sql/tr/12_role_timeouts.sql`](sql/tr/12_role_timeouts.sql) dosyasını bölüm bölüm çalıştır: sekme 1 `postgres` olarak, sekme 2 `shop_perf`e yeni bir `app_user` bağlantısı olarak.
 
 Sonuçlar: [performans sonuçları](evidence/performance-results.tr.md) ve [olay raporu](docs/incident-report.tr.md).
 

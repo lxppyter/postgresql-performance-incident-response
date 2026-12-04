@@ -63,7 +63,34 @@ Bir transaction açıldı ve açık bırakıldı. Bir `UPDATE` satır kilidini t
 | Uygulamada kısa transaction'lar | Bir transaction'ın içinde asla bir kullanıcıyı, bir ağ çağrısını veya bir dosyayı bekleme |
 | İzleme | Bir oturum birkaç dakikadan uzun `idle in transaction` kaldığında veya `pg_blocking_pids()` birkaç saniyeden uzun satır döndürdüğünde uyarı ver |
 
-**Sonraki iş:** bu sınırları rol bazında ayarla (örneğin `ALTER ROLE app_user SET ...`); böylece uygulamayı değiştirmeden o rolün her yeni bağlantısına uygulanırlar.
+**Sonraki iş, yapıldı:** sınırlar [`sql/tr/12_role_timeouts.sql`](../sql/tr/12_role_timeouts.sql) ile rol bazında ayarlandı (`app_user`: `lock_timeout` 3 sn, `statement_timeout` 5 sn, `idle_in_transaction_session_timeout` 1 dk; `report_user`: 30 sn ve 5 dk); böylece uygulamayı değiştirmeden o rolün her yeni bağlantısına uygulanıyorlar.
+
+### Önlem, denendi
+
+Her sınır `shop_perf`'e yeni bir `app_user` bağlantısıyla denendi. Ayarlarda `source = 'database user'` görünüyordu; yani oturumdan değil, rolden geliyorlardı.
+
+| Test | Sınır olmadan (olay) | Sınırla |
+| ---- | -------------------- | ------- |
+| `SELECT pg_sleep(10)` | 10 sn çalışır | 5 sn sonra iptal: *canceling statement due to statement timeout* |
+| Başka bir oturumun kilitlediği bir siparişte `UPDATE` | 3 dakikadan uzun bekledi | 3,03 sn sonra iptal: *canceling statement due to lock timeout* |
+| `BEGIN; UPDATE ...` ve sonra hiçbir şey | bir insan müdahale edene kadar kilidi tuttu | 1 dakika sonra PostgreSQL oturumu sonlandırdı ve değişikliğini geri aldı; sipariş `shipped` olarak kaldı |
+
+Sunucu log'u son testin sebebini kaydediyor:
+
+```text
+2026-12-04 23:20:24.341 UTC [14713] user=app_user db=shop_perf client=172.18.0.1 FATAL:  terminating connection due to idle-in-transaction timeout
+```
+
+pgAdmin yalnızca genel bir "bağlantı koptu" mesajı gösterdi; gerçek sebep log'da.
+
+| Ekran görüntüsü | Ne gösteriyor |
+| --------------- | ------------- |
+| [`15_role_settings.png`](../evidence/15_role_settings.png) | `pg_db_role_setting`: `shop_perf`'te `app_user` ve `report_user` sınırları |
+| [`16_app_user_settings.png`](../evidence/16_app_user_settings.png) | Yeni bir `app_user` bağlantısı: `source = 'database user'` ile üç değer |
+| [`17_idle_timeout_watch.png`](../evidence/17_idle_timeout_watch.png) | `pg_stat_activity`: zaman aşımından önce `idle in transaction` durumundaki `app_user` oturumu |
+| [`18_server_log_idle_timeout.png`](../evidence/18_server_log_idle_timeout.png) | Yukarıdaki sunucu log satırı |
+
+**Test sırasında bir hata ve nasıl bulunduğu:** bağlantı koptuktan sonra pgAdmin test sekmesini `postgres` olarak yeniden bağladı; `postgres`'in bu sınırlardan hiçbiri yok, bu yüzden ilk boşta bekleme testi hiçbir şey yapmadı. `pg_stat_activity` üzerindeki izleme sorgusu (`usename = 'app_user'` filtresiyle) hiç satır döndürmedi ve sorunu gösterdi. Ders: bir testten önce `current_user`'ı kontrol et.
 
 ## Dersler
 
