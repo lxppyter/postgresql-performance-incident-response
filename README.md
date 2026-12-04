@@ -48,6 +48,7 @@ flowchart LR
 | 8    | [`sql/08_measure_latency.sql`](sql/08_measure_latency.sql) | 200 calls per query, before and after the fix, and a report with average, p50, p95, p99, maximum and the speed-up |
 | 9    | [`sql/09_pg_stat_statements.sql`](sql/09_pg_stat_statements.sql) | `pg_stat_statements`: turn it on (one restart) and list the statements that cost the most time |
 | 10   | [`sql/10_create_indexes.sql`](sql/10_create_indexes.sql) | The fix: three indexes created with `CONCURRENTLY` (foreign key, composite, partial), an index-only scan and a report that keeps its Seq Scan |
+| 11   | [`sql/11_blocking_incident.sql`](sql/11_blocking_incident.sql) | A live incident in three pgAdmin tabs: one session blocks another; diagnose with `pg_stat_activity`, `pg_blocking_pids` and `pg_locks`, resolve with `ROLLBACK`, then with `pg_terminate_backend` as a last resort, and try `lock_timeout` |
 
 ## 4. How to Reproduce
 
@@ -64,8 +65,9 @@ flowchart LR
 9. Run section 8 of [`sql/09_pg_stat_statements.sql`](sql/09_pg_stat_statements.sql).
 10. Run each section of [`sql/10_create_indexes.sql`](sql/10_create_indexes.sql) on its own, then sections 2–5 of [`sql/06_explain_baseline.sql`](sql/06_explain_baseline.sql) again.
 11. Reset the counters (section 7 of `09`), measure again (section 2 of `08`, `after_index`), then run sections 3 and 4 of `08` and section 8 of `09`.
+12. Open three Query Tool tabs on `shop_perf`, open [`sql/11_blocking_incident.sql`](sql/11_blocking_incident.sql) in each, and run its sections in order, each in the tab it names.
 
-Results: [performance results](evidence/performance-results.md).
+Results: [performance results](evidence/performance-results.md) and the [incident report](docs/incident-report.md).
 
 **Never commit the `secrets/` folder.**
 

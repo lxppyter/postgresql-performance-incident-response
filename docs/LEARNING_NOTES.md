@@ -14,6 +14,7 @@ These notes turn this project into a course. Each lesson lists the topics to lea
 4. [Measuring latency: percentiles](#4-measuring-latency-percentiles)
 5. [Finding slow queries with pg_stat_statements](#5-finding-slow-queries-with-pg_stat_statements)
 6. [Fixing with indexes, without stopping the application](#6-fixing-with-indexes-without-stopping-the-application)
+7. [A live incident: a session that blocks the others](#7-a-live-incident-a-session-that-blocks-the-others)
 
 ---
 
@@ -217,5 +218,46 @@ These notes turn this project into a course. Each lesson lists the topics to lea
    → Not efficiently. The index is sorted by `customer_id` first; `created_at` is only in order within each customer.
 3. The report "10 customers with the highest revenue" still uses a Seq Scan after the indexes. Is that a problem?
    → No. It needs `total_amount` of every order, so reading the whole table in order is the cheapest way.
+
+</details>
+
+---
+
+## 7. A live incident: a session that blocks the others
+
+**File:** [`sql/11_blocking_incident.sql`](../sql/11_blocking_incident.sql)
+
+**Key points**
+
+- **A row lock lasts until the transaction ends.** An `UPDATE` locks the rows it changes. The lock is released only at `COMMIT` or `ROLLBACK`, not when the `UPDATE` finishes.
+- **The classic blocker does nothing.** Its state in `pg_stat_activity` is `idle in transaction`: a transaction is open, but no statement runs. It uses no CPU, so it does not look busy, yet everyone who needs its rows waits.
+- **Three views, three questions:**
+  - `pg_stat_activity`: what is every session doing? (`state`, `wait_event_type`, transaction age)
+  - `pg_blocking_pids(pid)`: who blocks this session?
+  - `pg_locks`: which locks are held (`granted = true`) and which are awaited (`granted = false`)?
+- **A waiting `UPDATE` waits for a transaction, not for a row.** In `pg_locks` it appears as `locktype = transactionid`, `mode = ShareLock`, `granted = false`, on the transaction id of the blocker.
+- **Resolve in order:**
+  1. find the owner of the blocking session and ask them to `COMMIT` or `ROLLBACK`,
+  2. only if that is not possible: `pg_terminate_backend(pid)`. It closes the connection and rolls back its unfinished work.
+- **`lock_timeout`** makes a statement give up after waiting for a lock too long, instead of waiting forever. The application gets an error it can handle.
+
+**Pitfalls**
+
+- ⚠️ The `query` column of an idle session shows its **last** statement, which already finished. It is a clue about what the transaction did, not what it is doing.
+- ⚠️ `pg_cancel_backend` does not help against an `idle in transaction` blocker: it stops only a statement that is running. The blocker runs nothing.
+- ⚠️ Before `pg_terminate_backend`, check the pid twice. Ending the wrong session, or a session that is in the middle of important work, makes the incident worse.
+- ⚠️ Blocking is not a deadlock. In blocking, one session waits for another that could finish at any time. In a deadlock, two sessions wait for each other, so neither can ever finish; PostgreSQL notices this after `deadlock_timeout` (1 second by default) and cancels one of them with an error.
+
+<details>
+<summary>Check yourself</summary>
+
+1. `pg_stat_activity` shows a session in `idle in transaction` for 40 minutes. Why is that a problem, if it does nothing?
+   → Its open transaction still holds the locks of everything it changed. Every session that needs those rows waits. It also keeps old row versions from being cleaned up by `VACUUM`.
+2. Which function answers "who blocks session 104?"
+   → `pg_blocking_pids(104)`.
+3. Why is `ROLLBACK` by the owner better than `pg_terminate_backend`?
+   → The owner knows whether the work should be committed or thrown away. Terminating always throws it away and closes the connection, which the application may not expect.
+4. What is the difference between blocking and a deadlock?
+   → Blocking: one waits for the other, and it ends when the other finishes. Deadlock: both wait for each other; it never ends by itself, so PostgreSQL cancels one.
 
 </details>

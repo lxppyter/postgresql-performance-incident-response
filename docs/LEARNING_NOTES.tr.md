@@ -14,6 +14,7 @@ Bu notlar projeyi bir derse dönüştürür. Her ders öğrenilecek konuları, g
 4. [Gecikmeyi ölçmek: yüzdelikler](#4-gecikmeyi-ölçmek-yüzdelikler)
 5. [pg_stat_statements ile yavaş sorguları bulmak](#5-pg_stat_statements-ile-yavaş-sorguları-bulmak)
 6. [Uygulamayı durdurmadan indeksle düzeltmek](#6-uygulamayı-durdurmadan-indeksle-düzeltmek)
+7. [Canlı bir olay: diğerlerini bekleten oturum](#7-canlı-bir-olay-diğerlerini-bekleten-oturum)
 
 ---
 
@@ -217,5 +218,46 @@ Bu notlar projeyi bir derse dönüştürür. Her ders öğrenilecek konuları, g
    → Verimli biçimde kullanamaz. İndeks önce `customer_id`'ye göre sıralıdır; `created_at` yalnızca her müşterinin kendi içinde sıralıdır.
 3. "En yüksek cirolu 10 müşteri" raporu indekslerden sonra hâlâ Seq Scan kullanıyor. Bu bir sorun mu?
    → Hayır. Her siparişin `total_amount` değerine ihtiyaç duyuyor; bu yüzden bütün tabloyu sırayla okumak en ucuz yol.
+
+</details>
+
+---
+
+## 7. Canlı bir olay: diğerlerini bekleten oturum
+
+**Dosya:** [`sql/tr/11_blocking_incident.sql`](../sql/tr/11_blocking_incident.sql)
+
+**Ana noktalar**
+
+- **Satır kilidi transaction bitene kadar sürer.** Bir `UPDATE` değiştirdiği satırları kilitler. Kilit `UPDATE` bitince değil, ancak `COMMIT` veya `ROLLBACK` ile bırakılır.
+- **Klasik bekleten hiçbir şey yapmaz.** `pg_stat_activity`'deki durumu `idle in transaction`: bir transaction açık ama hiçbir komut çalışmıyor. CPU kullanmadığı için meşgul görünmez, ama onun satırlarına ihtiyaç duyan herkes bekler.
+- **Üç görünüm, üç soru:**
+  - `pg_stat_activity`: her oturum ne yapıyor? (`state`, `wait_event_type`, transaction yaşı)
+  - `pg_blocking_pids(pid)`: bu oturumu kim bekletiyor?
+  - `pg_locks`: hangi kilitler tutuluyor (`granted = true`), hangileri bekleniyor (`granted = false`)?
+- **Bekleyen bir `UPDATE` bir satırı değil, bir transaction'ı bekler.** `pg_locks`'ta bekletenin transaction numarası üzerinde `locktype = transactionid`, `mode = ShareLock`, `granted = false` olarak görünür.
+- **Sırayla çöz:**
+  1. bekleten oturumun sahibini bul ve `COMMIT` veya `ROLLBACK` yapmasını iste,
+  2. yalnızca bu mümkün değilse: `pg_terminate_backend(pid)`. Bağlantıyı kapatır ve bitmemiş işini geri alır.
+- **`lock_timeout`**, bir komutun kilidi çok uzun bekledikten sonra sonsuza kadar beklemek yerine vazgeçmesini sağlar. Uygulama ele alabileceği bir hata alır.
+
+**Tuzaklar**
+
+- ⚠️ Idle bir oturumun `query` kolonu, çoktan bitmiş olan **son** komutunu gösterir. Bu, transaction'ın ne yaptığına dair bir ipucudur; şu anda ne yaptığını göstermez.
+- ⚠️ `pg_cancel_backend`, `idle in transaction` durumundaki bir bekletene karşı işe yaramaz: yalnızca çalışan bir komutu durdurur. Bekleten hiçbir şey çalıştırmıyor.
+- ⚠️ `pg_terminate_backend`'den önce pid'i iki kez kontrol et. Yanlış oturumu ya da önemli bir işin ortasındaki bir oturumu sonlandırmak olayı büyütür.
+- ⚠️ Bekletme (blocking) deadlock değildir. Bekletmede bir oturum, her an bitebilecek başka bir oturumu bekler. Deadlock'ta iki oturum birbirini bekler, bu yüzden hiçbiri bitemez; PostgreSQL bunu `deadlock_timeout` süresi dolunca (varsayılan 1 saniye) fark eder ve birini hatayla iptal eder.
+
+<details>
+<summary>Kendini kontrol et</summary>
+
+1. `pg_stat_activity` 40 dakikadır `idle in transaction` durumunda olan bir oturum gösteriyor. Hiçbir şey yapmıyorsa neden sorun?
+   → Açık transaction'ı değiştirdiği her şeyin kilidini hâlâ tutuyor. O satırlara ihtiyaç duyan her oturum bekliyor. Ayrıca eski satır sürümlerinin `VACUUM` ile temizlenmesini engelliyor.
+2. "104 numaralı oturumu kim bekletiyor?" sorusunu hangi fonksiyon cevaplar?
+   → `pg_blocking_pids(104)`.
+3. Sahibinin `ROLLBACK` yapması neden `pg_terminate_backend`'den daha iyi?
+   → Sahibi işin kaydedilmesi mi, atılması mı gerektiğini bilir. Sonlandırmak işi her zaman atar ve bağlantıyı kapatır; uygulama bunu beklemiyor olabilir.
+4. Bekletme ile deadlock arasındaki fark ne?
+   → Bekletme: biri diğerini bekler ve diğeri bitince sona erer. Deadlock: ikisi birbirini bekler; kendiliğinden bitmez, bu yüzden PostgreSQL birini iptal eder.
 
 </details>
