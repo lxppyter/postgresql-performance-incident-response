@@ -4,13 +4,29 @@
 
 Bir PostgreSQL 18 veritabanında yavaş sorguları bulduğum, neden yavaş olduklarını `EXPLAIN ANALYZE` ile açıkladığım, indekslerle düzelttiğim ve sonucu p95 gecikmesi olarak ölçtüğüm uygulamalı bir laboratuvar projesi. Ayrıca canlı bir olayı (diğerlerini bekleten bir oturum) canlandırıp adım adım çözüyorum.
 
-> **Durum:** Devam ediyor. Ortam ve test verisi hazır.
+> **Durum:** Tamamlandı. Yavaş sorgular bulundu, açıklandı, indekslerle düzeltildi ve ölçüldü; bir kilitlenme olayı canlandırıldı, çözüldü, raporlandı ve rol bazında zaman sınırlarıyla önlendi.
 >
-> Bu kişisel bir laboratuvar projesidir, üretim ortamı deneyimi değildir. Tüm veriler yapaydır.
+> Bu kişisel bir laboratuvar projesidir, üretim ortamı deneyimi değildir. Tüm veriler yapaydır. Bütün ölçümler kendi bilgisayarımda, Docker Desktop'ta yapıldı: tam süreler makineye bağlıdır; bu yüzden sürelerin kendisini değil, önceki ve sonraki değerleri karşılaştır.
 >
 > **Dil notu:** Reponun ana dili İngilizcedir. SQL dosyalarının Türkçe açıklamalı kopyaları [`sql/tr/`](sql/tr/) klasöründedir; kodları birebir aynıdır.
 
 > 📚 **Bu projeden öğrenmek mi istiyorsun?** [Ders Notları](docs/LEARNING_NOTES.tr.md) ile başla.
+
+## Bir bakışta sonuçlar
+
+| Ölçüm | Sonuç |
+| ----- | ----- |
+| Test verisi | 20.000 müşteri, 1.000.000 sipariş, 2.500.000 sipariş satırı |
+| Sebep | `pg_stat_statements` sorguları sıraladı; her çağrı en az bir tabloyu baştan sona okuyordu (8.475 ile 29.325 sayfa arası). En pahalı ikisinin sebebi aynıydı: `order_items.order_id` üzerinde indeks yok |
+| Düzeltme | Yazmaları durdurmadan `CREATE INDEX CONCURRENTLY` ile oluşturulan üç indeks; toplam 73 MB |
+| p95 gecikme, önce → sonra | A: 31,73 → 0,22 ms (148 kat) · B: 70,51 → 0,16 ms (430 kat) · C: 115,15 → 3,76 ms (31 kat) · D: 61,80 → 0,33 ms (186 kat) |
+| Çağrı başına okunan sayfa | 8.475–29.325 → 4–253 |
+| Olay | Unutulmuş bir transaction başka bir oturumu 3 dakikadan uzun bekletti; `pg_stat_activity`, `pg_blocking_pids()` ve `pg_locks` ile bulundu, `ROLLBACK` ile çözüldü, veri kaybı yok |
+| Önlem | Rol bazında zaman sınırları: kilit beklemesi artık takılı kalmak yerine 3 sn sonra hata veriyor, unutulmuş bir transaction'ı 1 dakika sonra sunucu kendisi kapatıyor; ikisi de denendi ve sunucu log'unda doğrulandı |
+
+Sorgular: A = bir müşterinin son 10 siparişi, B = bir siparişin satırları, C = bir müşterinin siparişleri ve satır sayıları, D = bir tarihten önceki en yeni 20 bekleyen sipariş.
+
+Ayrıntılar: [performans sonuçları](evidence/performance-results.tr.md) ve [olay raporu](docs/incident-report.tr.md).
 
 ## 1. Amaç
 
@@ -69,9 +85,15 @@ flowchart LR
 12. `shop_perf` üzerinde üç Query Tool sekmesi aç, [`sql/tr/11_blocking_incident.sql`](sql/tr/11_blocking_incident.sql) dosyasını her birinde aç ve bölümlerini sırayla, her birini belirttiği sekmede çalıştır.
 13. [`sql/tr/12_role_timeouts.sql`](sql/tr/12_role_timeouts.sql) dosyasını bölüm bölüm çalıştır: sekme 1 `postgres` olarak, sekme 2 `shop_perf`e yeni bir `app_user` bağlantısı olarak.
 
-Sonuçlar: [performans sonuçları](evidence/performance-results.tr.md) ve [olay raporu](docs/incident-report.tr.md).
-
 **`secrets/` klasörünü asla commit etme.**
+
+## 5. Belgeler
+
+| Belge | İçerik |
+| ----- | ------ |
+| [Performans sonuçları](evidence/performance-results.tr.md) | Bütün ölçümler: düzeltmeden önce ve sonra planlar, gecikme ve `pg_stat_statements`, indeks boyutları |
+| [Olay raporu](docs/incident-report.tr.md) | Kilitlenme olayı: etki, zaman çizelgesi, kanıt, kök neden, çözüm, önlem ve testleri |
+| [Ders notları](docs/LEARNING_NOTES.tr.md) | Her adım için dersler, püf noktaları ve kontrol soruları |
 
 ## Teknolojiler
 
