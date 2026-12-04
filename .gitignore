@@ -1,0 +1,10 @@
+# Secrets: never commit
+secrets/
+.env
+
+# Backups and role dumps: never commit (they contain data or password hashes)
+backups/
+*.backup
+*.dump
+*.tar
+globals*.sql

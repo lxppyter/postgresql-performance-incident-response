@@ -1,0 +1,60 @@
+# PostgreSQL Performance and Incident Response
+
+🇬🇧 **English** | 🇹🇷 [Türkçe](README.tr.md)
+
+A hands-on lab project in which I find slow queries in a PostgreSQL 18 database, explain why they are slow with `EXPLAIN ANALYZE`, fix them with indexes and measure the result as p95 latency. I also simulate a live incident (a blocked session) and resolve it step by step.
+
+> **Status:** In progress. Environment and test data are ready.
+>
+> This is a personal lab project, not production experience. All data is synthetic.
+>
+> **Language note:** English is the main language of this repository. Copies of the SQL files with Turkish learning notes are in [`sql/tr/`](sql/tr/); their code is identical.
+
+> 📚 **Learning from this project?** Start with the [Learning Notes](docs/LEARNING_NOTES.md).
+
+## 1. Goal
+
+"The database is slow" is not a diagnosis. This project:
+
+1. builds a database with a common design mistake: foreign key columns without indexes,
+2. measures how slow the typical queries are (average and p95),
+3. finds the cause with `pg_stat_statements` and `EXPLAIN (ANALYZE, BUFFERS)`,
+4. fixes it without stopping the application, and measures again,
+5. handles a live incident: a session that blocks the others.
+
+## 2. Environment
+
+This project uses the same Docker server as [postgresql-secure-administration](https://github.com/lxppyter/postgresql-secure-administration), with its own database, `shop_perf`. The roles from that project already exist on the server.
+
+```mermaid
+flowchart LR
+    A["pgAdmin 4 on Windows"] -->|"127.0.0.1:5433"| B["PostgreSQL 18 in Docker"]
+    B --> C[("shopdb (project 1)")]
+    B --> D[("shop_recovery (project 2)")]
+    B --> E[("shop_perf (this project)")]
+```
+
+## 3. Implementation
+
+| Step | File                                             | Description                                                       |
+| ---- | ------------------------------------------------ | ----------------------------------------------------------------- |
+| 1    | [`sql/01_roles.sql`](sql/01_roles.sql)           | Roles (skip if they already exist from the first project)         |
+| 2    | [`sql/02_database.sql`](sql/02_database.sql)     | `shop_perf` database                                              |
+| 3    | [`sql/03_schema.sql`](sql/03_schema.sql)         | `app` schema and three tables; foreign keys **without** indexes, on purpose |
+| 4    | [`sql/04_privileges.sql`](sql/04_privileges.sql) | Least-privilege grants, as in the first project                   |
+| 5    | [`sql/05_load_data.sql`](sql/05_load_data.sql)   | Deterministic test data: 20,000 customers, 1,000,000 orders, 2,500,000 items |
+
+## 4. How to Reproduce
+
+**Requirements:** Docker Desktop, pgAdmin 4, and the `db` service from the first project running.
+
+1. Run [`sql/01_roles.sql`](sql/01_roles.sql) in the `postgres` database only if the roles do not exist yet.
+2. Run [`sql/02_database.sql`](sql/02_database.sql) on its own in the `postgres` database.
+3. Connect to `shop_perf`, then run [`sql/03_schema.sql`](sql/03_schema.sql) and [`sql/04_privileges.sql`](sql/04_privileges.sql).
+4. Run [`sql/05_load_data.sql`](sql/05_load_data.sql) without its last statement (about a minute), then run the `VACUUM` statement on its own.
+
+**Never commit the `secrets/` folder.**
+
+## Tech Stack
+
+PostgreSQL 18 · Docker Compose · pgAdmin 4 · SQL

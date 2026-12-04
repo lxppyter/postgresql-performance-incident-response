@@ -1,0 +1,32 @@
+# ---------------------------------------------------------------------
+# This file documents the shared lab server for anyone who wants to
+# rebuild the project from scratch.
+#
+# DO NOT start it from this folder if the db service from
+# postgresql-secure-administration is already running. Both would use
+# port 5433, and Docker would create a second, empty server.
+# All three portfolio projects share that one server and its pgdata
+# volume, each with its own database.
+# ---------------------------------------------------------------------
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./sql:/sql:ro
+    secrets:
+      - postgres_password
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 10s
+      retries: 5
+volumes:
+  pgdata:
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password.txt
