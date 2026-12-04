@@ -35,3 +35,20 @@ pgAdmin lists the indexes behind constraints under *Constraints*, so the *Indexe
 - All three queries read **every page** of the tables they touch, because the columns they filter or join on (`customer_id`, `order_id`) have no index.
 - The work grows with the **table**, not with the result: query B returns 3 rows and reads 163 MB.
 - The times look acceptable for one call. Section 3 measures many calls.
+
+## 3. Latency before the fix
+
+[`sql/08_measure_latency.sql`](../sql/08_measure_latency.sql), run label `before_index`: 200 calls per query, each with a different customer or order. The `CALL` took 45.5 s in pgAdmin. Screenshot: [`04_latency_before.png`](04_latency_before.png)
+
+| Query | Calls | avg (ms) | p50 (ms) | p95 (ms) | p99 (ms) | max (ms) | Rows returned |
+| ----- | ----- | -------- | -------- | -------- | -------- | -------- | ------------- |
+| A: 10 latest orders of a customer | 200 | 41.15 | 40.12 | 48.68 | 60.94 | 70.16 | 2,000 (10 per call) |
+| B: items of an order | 200 | 73.47 | 72.73 | 83.80 | 99.06 | 115.92 | 500 (2.5 per call on average) |
+| C: a customer's orders with item counts | 200 | 112.06 | 111.00 | 125.23 | 149.40 | 151.85 | 10,000 (50 per call) |
+
+### What the numbers say
+
+- **p50 and p95 are close:** p95 is only 13–21% above p50 (query B: (83.80 − 72.73) / 72.73 ≈ 15%). Almost every call takes about the same time, because every call reads the whole table. The problem is the work **every** call does, not a few unlucky calls.
+- **Average ≈ p50:** with such an even distribution, the average hides nothing here. It would hide a tail if the durations were uneven (lesson 1).
+- **The small tail** (p99, max) comes from the environment, not from the queries: other work on the machine, Docker Desktop, background processes such as the checkpointer. All calls do the same work, so the extra time is waiting, not reading.
+- The rows returned match the expected values, so every call did the work it was meant to do.
